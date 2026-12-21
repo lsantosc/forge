@@ -1,0 +1,12 @@
+{"prova":"C2","resultado":"ok","motivo":"ok","versions":{"nestRuntime":"1.4.0","bun":"1.4.0","typescript":"5.9.3","@nestjs/core":"12.7.4","better-auth":"1.7.31","@temporalio/worker":"1.28.0","codex":"0.173.0","docker":"29.8.2","compose":"5.5.0","temporal":"1.33.0","workerRuntime":"1.4.0"},"project":"forge17-dac57a2e-81e6-42c8-ad92-a38209649372"}
+{"prova":"C3","resultado":"ok","motivo":"ok"}
+{"prova":"C4","resultado":"ok","motivo":"ok"}
+{"prova":"C5","resultado":"ok","motivo":"ok"}
+{"prova":"C6","resultado":"inconclusiva","motivo":"auth_required"}
+{"prova":"C9","resultado":"inconclusiva","motivo":"pending"}
+{"prova":"C10","resultado":"inconclusiva","motivo":"pending"}
+{"prova":"C11","resultado":"inconclusiva","motivo":"pending"}
+{"prova":"C12","resultado":"inconclusiva","motivo":"pending"}
+{"prova":"C13","resultado":"inconclusiva","motivo":"pending"}
+{"prova":"C17","resultado":"ok","motivo":"ok"}
+{"total":11,"pendentes":6}

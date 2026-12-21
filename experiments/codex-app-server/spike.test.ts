@@ -240,3 +240,13 @@ for (const scenario of ["missing", "early", "error", "normal"]) {
     15000,
   );
 }
+
+test("C9 app-server macOS: somente o comando exato da prova", () => {
+  const wrapped = "/bin/zsh -lc 'printf forge-17 > permitido.txt'";
+  expect(allowed(wrapped, "permitido.txt")).toBe(true);
+  expect(allowed(wrapped, "negado.txt")).toBe(false);
+  expect(allowed(wrapped + "; pwd", "permitido.txt")).toBe(false);
+  expect(allowed(wrapped.replace("txt'", "txt; pwd'"), "permitido.txt")).toBe(
+    false,
+  );
+});

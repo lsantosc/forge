@@ -11,7 +11,7 @@ bun test
 bun --bun run spike
 ```
 
-Os testes unitários incluem um servidor stdio simulado. O comando spike sempre abre o App Server real. Sem perfil, usa um diretório vazio temporário. O resultado esperado nesse caso está em [evidence.jsonl](evidence.jsonl), com saída 2, motivo auth_required e seis provas pendentes. Em stdout sai uma linha JSON por prova e um resumo com total e pendentes. Saída 0 exige todas as provas reais, 1 indica prova pendente e 2 indica pré-requisito ausente. Cada requisição de teste tem prazo de 120 segundos.
+Os testes unitários incluem um servidor stdio simulado. O comando spike sempre abre o App Server real. Sem perfil, usa um diretório vazio temporário. A [execução autenticada](evidence.jsonl) passou nas 11 provas. A [execução sem perfil](unauthenticated.jsonl) terminou, com saída 2, motivo auth_required e seis provas pendentes. Em stdout sai uma linha JSON por prova e um resumo com total e pendentes. Saída 0 exige todas as provas reais, 1 indica prova pendente e 2 indica pré-requisito ausente. Cada requisição de teste tem prazo de 120 segundos.
 
 ## Perfil isolado e decisões
 
@@ -23,7 +23,7 @@ CODEX_HOME="$HOME/.codex-forge-spike" codex -c 'cli_auth_credentials_store="file
 bun --bun run spike
 ```
 
-O cliente usa uma fixture Git temporária em modo de leitura. Recusa a criação de negado.txt e aprova somente o comando literal `printf forge-17 > permitido.txt` no diretório da fixture. Pedidos inesperados encerram a prova. O cliente interrompe outro turno e reabre a conversa após reiniciar o processo. Consulte [as decisões e limites](ADR.md) antes de integrar.
+O cliente usa uma fixture Git temporária em modo de leitura. Recusa a criação de negado.txt e aprova somente o comando literal `printf forge-17 > permitido.txt` no diretório da fixture. O App Server 0.173.0 no macOS também pode apresentar esse mesmo comando na forma literal `/bin/zsh -lc 'printf forge-17 > permitido.txt'`. Pedidos inesperados encerram a prova. O cliente interrompe outro turno e reabre a conversa após reiniciar o processo. Consulte [as decisões e limites](ADR.md) antes de integrar.
 
 ## Limpeza manual
 

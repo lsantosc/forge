@@ -74,8 +74,7 @@ export function eventsOK(events: Message[], thread: string, turn: string) {
   );
 }
 export function allowed(command: string, file: string) {
-  return (
-    ["negado.txt", "permitido.txt"].includes(file) &&
-    command === "printf forge-17 > " + file
-  );
+  if (!["negado.txt", "permitido.txt"].includes(file)) return false;
+  const expected = "printf forge-17 > " + file;
+  return command === expected || command === "/bin/zsh -lc '" + expected + "'";
 }
