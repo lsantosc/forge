@@ -1,0 +1,11 @@
+services:
+  temporal:
+    image: temporalio/temporal@sha256:6a61f3ebaed5f315cec908d140fc2837d2f81ff8bacd006cbbcb9ad7285ed1fa
+    command: server start-dev --ip 0.0.0.0 --headless
+    ports:
+      - "127.0.0.1::7233"
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

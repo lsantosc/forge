@@ -1,0 +1,23 @@
+{
+  "name": "forge-spike",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "spike": "bun index.ts"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.7.4",
+    "@nestjs/core": "12.7.4",
+    "@nestjs/platform-express": "12.7.4",
+    "@temporalio/client": "1.28.0",
+    "@temporalio/worker": "1.28.0",
+    "@temporalio/workflow": "1.28.0",
+    "@types/bun": "1.4.0",
+    "@types/express": "5.0.6",
+    "better-auth": "1.7.31",
+    "prettier": "3.10.3",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "typescript": "5.9.3"
+  }
+}
