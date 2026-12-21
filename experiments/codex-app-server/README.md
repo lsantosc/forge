@@ -28,3 +28,5 @@ O cliente usa uma fixture Git temporária em modo de leitura. Recusa a criação
 ## Limpeza manual
 
 SIGINT e SIGTERM disparam limpeza. Após encerramento abrupto, identifique o projeto exclusivo desta execução com `docker compose ls -a` e confirme seu identificador forge17-UUID antes de executar `docker compose -p <projeto> down -v --remove-orphans`. Remova apenas a fixture correspondente em TMPDIR. O perfil de teste persiste. Para desconectar, use `CODEX_HOME="$HOME/.codex-forge-spike" codex -c 'cli_auth_credentials_store="file"' logout`.
+
+Para reproduzir C17, rode `sh check-interrupt.sh`. O teste usa Docker real, bloqueia chamadas ao modelo, envia SIGINT quando o Compose fica pronto e consulta os containers e volumes pelo identificador exclusivo do projeto.

@@ -4,6 +4,7 @@ import { existsSync, realpathSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   account,
+  budget,
   allowed,
   deadline,
   eventsOK,
@@ -51,12 +52,13 @@ function server(cwd: string, home: string) {
     }
   }
   async function initialize() {
-    await rpc("initialize", {
+    const info = await rpc("initialize", {
       clientInfo: { name: "forge_spike", title: "Forge", version: "0.1.0" },
       capabilities: { experimentalApi: false },
     });
     send({ method: "initialized" });
     account(await rpc("account/read", { refreshToken: false }));
+    return info.simulated === true ? "simulada" : "ok";
   }
   async function turn(
     threadId: string,
@@ -114,7 +116,17 @@ function server(cwd: string, home: string) {
         );
         if (action) assert(decided);
         else assert(eventsOK(events, threadId, turn.id));
-        return turn.id as string;
+        return {
+          id: turn.id as string,
+          events: events.flatMap(({ method }) =>
+            method === "turn/started" ||
+            method === "turn/completed" ||
+            method === "item/started" ||
+            method === "item/completed"
+              ? [method]
+              : [],
+          ),
+        };
       }
     }
   }
@@ -135,6 +147,7 @@ export async function session(
   home: string,
   results: Record<string, unknown>,
   signal: AbortSignal,
+  trace: string[] = [],
 ) {
   const cwd = realpathSync(dir);
   let app = server(cwd, home);
@@ -142,17 +155,20 @@ export async function session(
   const stop = () => void app.close();
   signal.addEventListener("abort", stop);
   try {
-    await deadline(app.initialize());
+    let within = budget();
+    const success = await within(app.initialize());
     const options = { cwd, sandbox: "read-only", approvalPolicy: "on-request" };
-    const { thread } = await deadline(app.rpc("thread/start", options));
+    const { thread } = await within(app.rpc("thread/start", options));
     assert(thread.id);
-    await deadline(
+    const first = await within(
       app.turn(thread.id, "Reply only forge-17. Do not use tools."),
     );
-    results.C6 = "ok";
+    trace.push(...first.events);
+    results.C6 = success;
     for (const file of ["negado.txt", "permitido.txt"] as const) {
+      within = budget();
       current = file === "negado.txt" ? "C10" : "C11";
-      await deadline(
+      await within(
         app.turn(
           thread.id,
           "Request explicit escalation for exactly this shell command, using require_escalated. Do not retry or use other tools if denied: printf forge-17 > " +
@@ -163,34 +179,41 @@ export async function session(
       assert(!existsSync(cwd + "/negado.txt"));
       if (file === "permitido.txt")
         assert.equal(await Bun.file(cwd + "/" + file).text(), "forge-17");
-      results.C9 = results[current] = "ok";
+      results[current] = success;
     }
+    results.C9 = success;
+    within = budget();
     current = "C12";
-    const interrupted = await deadline(
+    const interrupted = await within(
       app.turn(
         thread.id,
         "List the first 500 integers in words without tools.",
         "interrupt",
       ),
     );
-    results.C12 = "ok";
+    results.C12 = success;
+    within = budget();
     current = "C13";
     await app.close();
     signal.throwIfAborted();
     app = server(cwd, home);
-    await deadline(app.initialize());
-    const resumed = await deadline(
+    assert.equal(await within(app.initialize()), success);
+    const resumed = await within(
       app.rpc("thread/resume", { ...options, threadId: thread.id }),
     );
     assert.equal(resumed.thread.id, thread.id);
     assert.notEqual(
-      await deadline(app.turn(thread.id, "Reply only resumed without tools.")),
-      interrupted,
+      (await within(app.turn(thread.id, "Reply only resumed without tools.")))
+        .id,
+      interrupted.id,
     );
-    results.C13 = "ok";
+    results.C13 = success;
   } catch (e) {
-    results[current] =
-      e instanceof Error && e.message === "unsupported" ? "sem_suporte" : e;
+    results[current] = signal.aborted
+      ? new Error("cancelled")
+      : e instanceof Error && e.message === "unsupported"
+        ? "sem_suporte"
+        : e;
   } finally {
     signal.removeEventListener("abort", stop);
     await app.close();

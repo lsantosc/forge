@@ -3,7 +3,7 @@ import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { session } from "./codex";
-import { deadline, report } from "./protocol";
+import { budget, report } from "./protocol";
 import manifest from "./package.json";
 
 const project = "forge17-" + crypto.randomUUID();
@@ -14,6 +14,8 @@ const profile = join(homedir(), ".codex-forge-spike");
 const home = existsSync(profile) ? profile : join(root, "profile");
 const results: Record<string, unknown> = {};
 const versions: Record<string, string> = {};
+const trace: string[] = [];
+let within = budget();
 const signal = new AbortController();
 for (const name of ["SIGINT", "SIGTERM"] as const)
   process.on(name, () => signal.abort());
@@ -27,7 +29,7 @@ async function run(cmd: string[], cleanup = false) {
   const kill = () => proc.kill("SIGKILL");
   if (!cleanup) signal.signal.addEventListener("abort", kill);
   try {
-    const [code, text] = await deadline(
+    const [code, text] = await within(
       Promise.all([proc.exited, new Response(proc.stdout).text()]),
     );
     if (code !== 0)
@@ -46,6 +48,7 @@ function version(raw: string) {
   return value;
 }
 async function proof(id: string, fn: () => Promise<void>) {
+  within = budget();
   try {
     await fn();
     results[id] = "ok";
@@ -106,7 +109,7 @@ try {
     });
   if (results.C3 === "ok" && results.C4 === "ok") results.C5 = "ok";
   signal.signal.throwIfAborted();
-  await session(dir, home, results, signal.signal);
+  await session(dir, home, results, signal.signal, trace);
 } catch (e) {
   results.C6 = signal.signal.aborted ? new Error("cancelled") : e;
 } finally {
@@ -132,7 +135,7 @@ try {
     } else throw new Error("prerequisite");
   });
   rmSync(root, { recursive: true, force: true });
-  if (signal.signal.aborted) results.C6 = new Error("cancelled");
+
   const { rows, total, pendentes, code } = report(
     ["C2", "C3", "C4", "C5", "C6", "C9", "C10", "C11", "C12", "C13", "C17"],
     results,
@@ -143,7 +146,7 @@ try {
         ...row,
         ...(row.prova === "C2" ? { versions, project } : {}),
         ...(row.prova === "C6" && row.resultado === "ok"
-          ? { events: ["turn/started", "item/*", "turn/completed"] }
+          ? { conversation: "T1", turn: "U1", events: trace }
           : {}),
       }),
     );

@@ -16,6 +16,12 @@ export async function deadline<T>(promise: Promise<T>, ms = 120000) {
   }
 }
 
+export function budget(ms = 120000) {
+  const end = performance.now() + ms;
+  return <T>(promise: Promise<T>) =>
+    deadline(promise, Math.max(0, end - performance.now()));
+}
+
 export function report(ids: string[], results: Record<string, unknown>) {
   const rows = ids.map((prova) => {
     const value = results[prova];
@@ -61,6 +67,7 @@ export function eventsOK(events: Message[], thread: string, turn: string) {
     .filter((m) => matches(m, thread, turn))
     .map((m) => m.method);
   return (
+    methods.indexOf("turn/completed") === methods.length - 1 &&
     methods[0] === "turn/started" &&
     methods.slice(1, -1).some((m) => m?.startsWith("item/")) &&
     methods.at(-1) === "turn/completed"

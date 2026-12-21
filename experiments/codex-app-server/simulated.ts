@@ -1,6 +1,7 @@
 // Somente para o teste de transporte. Não executa comandos do modelo.
 import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
+const scenario = process.argv[2];
 const threadId = "fixture";
 let turnId = "";
 let file = "";
@@ -13,18 +14,23 @@ for await (const line of createInterface({ input: process.stdin })) {
   const reply = (result: unknown) => send({ id, result });
   switch (method) {
     case "initialize":
-      reply({});
+      reply({ simulated: true });
       break;
     case "initialized":
       break;
     case "account/read":
-      reply({ account: { type: "chatgpt" } });
+      if (scenario === "error") {
+        console.error("SENTINEL_SECRET");
+        send({ id, error: { code: -1, message: "SENTINEL_SECRET" } });
+      } else
+        reply({ account: scenario === "missing" ? null : { type: "chatgpt" } });
       break;
     case "thread/start":
     case "thread/resume":
       reply({ thread: { id: threadId } });
       break;
     case "turn/start": {
+      if (process.argv[3]) await Bun.write(process.argv[3], "prompt");
       const prompt = params.input[0].text;
       turnId = crypto.randomUUID();
       event("turn/started");
@@ -32,6 +38,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       event("item/started");
       if (prompt.startsWith("List")) break;
       if (prompt.includes("printf")) {
+        if (scenario === "early" && prompt.endsWith("permitido.txt"))
+          await Bun.write("permitido.txt", "early");
         file = prompt.split(" ").at(-1);
         send({
           method: "item/commandExecution/requestApproval",

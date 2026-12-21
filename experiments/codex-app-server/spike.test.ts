@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import { account, report, deadline, eventsOK, allowed } from "./protocol";
+import {
+  account,
+  budget,
+  report,
+  deadline,
+  eventsOK,
+  allowed,
+} from "./protocol";
 test("C7 auth_required", () =>
   expect(() => account({ account: null })).toThrow("auth_required"));
 test("C8 simulada", () =>
@@ -66,12 +73,12 @@ test("simulada: fluxo stdio com reinício e pedidos do servidor", async () => {
     const values: Record<string, unknown> = {};
     await session(dir, dir, values, new AbortController().signal);
     expect(values).toEqual({
-      C6: "ok",
-      C9: "ok",
-      C10: "ok",
-      C11: "ok",
-      C12: "ok",
-      C13: "ok",
+      C6: "simulada",
+      C9: "simulada",
+      C10: "simulada",
+      C11: "simulada",
+      C12: "simulada",
+      C13: "simulada",
     });
   } finally {
     process.env.PATH = path;
@@ -134,3 +141,102 @@ test("C24 decisões", () => {
   expect(adr).toMatch(/LSAC-18[\s\S]*C2–C5.*evidence.jsonl/);
   expect(adr).toMatch(/LSAC-29[\s\S]*C6.*evidence.jsonl/);
 });
+
+test("C18 orçamento acumulado", async () => {
+  const within = budget(100);
+  await within(Bun.sleep(60));
+  await expect(within(Bun.sleep(80))).rejects.toThrow("timeout");
+});
+test("C6 conclusão prematura", () => {
+  expect(
+    eventsOK(
+      ["turn/started", "turn/completed", "item/started", "turn/completed"].map(
+        (method) => ({ method, params: { threadId: "a", turnId: "b" } }),
+      ),
+      "a",
+      "b",
+    ),
+  ).toBe(false);
+});
+test("C22 e C24 decisões e consequências", () => {
+  expect(guide).toMatch(
+    /Recusa a criação de negado.txt e aprova somente .*printf forge-17 > permitido.txt/,
+  );
+  expect(adr).toMatch(
+    /impede iniciar worker .*atualizar para Bun 1.4.0 e repetir C4/,
+  );
+  expect(adr).toContain("Adiar a publicação dessas capacidades no contrato");
+  expect(adr).toMatch(/Retomada .*C13 .*perde continuidade .*nova conversa/);
+});
+for (const scenario of ["missing", "early", "error", "normal"]) {
+  test(
+    "C7 C8 C9 C16 C20 C21 CLI " + scenario,
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "forge-test-"));
+      try {
+        const script = (name: string, text: string) =>
+          writeFileSync(join(root, name), "#!/bin/sh\n" + text, {
+            mode: 0o700,
+          });
+        script(
+          "codex",
+          'if [ "$1" = "--version" ]; then echo 0.173.0; exit; fi\nexec "' +
+            process.execPath +
+            '" "' +
+            import.meta.dir +
+            '/simulated.ts" ' +
+            scenario +
+            ' "' +
+            root +
+            '/requests"',
+        );
+        script(
+          "docker",
+          'case "$*" in\n*version*) echo "Server 1.33.0";;\n*port*) echo invalid;;\nesac',
+        );
+        const child = Bun.spawn([process.execPath, "index.ts"], {
+          env: {
+            PATH: root + ":" + process.env.PATH,
+            HOME: root,
+            TMPDIR: root,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [out, err, code] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ]);
+        expect(out + err).not.toContain("SENTINEL_SECRET");
+        expect(code).toEqual(scenario === "missing" ? 2 : 1);
+        const rows = out
+          .trim()
+          .split("\n")
+          .map((s) => JSON.parse(s));
+        const summary = rows.pop();
+        expect(summary).toEqual({
+          total: 11,
+          pendentes: rows.filter((r) => r.resultado !== "ok").length,
+        });
+        const row = (id: string) => rows.find((r) => r.prova === id);
+        if (scenario === "missing") {
+          expect(row("C6").motivo).toBe("auth_required");
+          expect(await Bun.file(root + "/requests").exists()).toBe(false);
+        }
+        if (scenario === "error") expect(row("C6").motivo).toBe("failed");
+        if (scenario === "early") {
+          expect(row("C10").resultado).toBe("simulada");
+          expect(row("C9").resultado).toBe("inconclusiva");
+        }
+        if (scenario === "normal")
+          expect(rows.filter((r) => r.resultado === "simulada")).toHaveLength(
+            6,
+          );
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+    15000,
+  );
+}
