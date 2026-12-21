@@ -1,0 +1,17 @@
+{
+  "name": "forge",
+  "private": true,
+  "packageManager": "bun@1.4.0",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "build": "bun --bun turbo run build",
+    "lint": "bun --bun biome lint apps packages tests",
+    "test": "bun --bun turbo run test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/bun": "1.4.0",
+    "turbo": "2.11.17",
+    "typescript": "5.9.3"
+  }
+}
