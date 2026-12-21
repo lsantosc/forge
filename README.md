@@ -29,3 +29,9 @@ Cada app em `apps/` imprime seu identificador e encerra. Após o build,
 `web`, `cli`, `workflow-worker` e `runner`. Nenhuma precisa de Docker,
 credenciais ou serviços ativos. O [experimento da LSAC-17](experiments/codex-app-server/README.md)
 tem instalação e testes independentes.
+
+## Pull requests
+
+O job `CI / workspace` executa a sequência acima em Ubuntu 24.04 ao abrir,
+reabrir ou atualizar um PR. A primeira falha interrompe o job. No PR, liste
+os commits por finalidade e registre os comandos e resultados sem credenciais.
