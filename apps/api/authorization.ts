@@ -48,7 +48,9 @@ export function authorization(
     req: IncomingMessage,
     slug: string,
     action: string | undefined,
-    handle: (scope: ReturnType<typeof projectScope>) => Promise<unknown>,
+    handle: (
+      scope: ReturnType<typeof projectScope> & { tx: BunSQLDatabase; userId: string },
+    ) => Promise<unknown>,
   ) => {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
     if (!session) return denied(401, "unauthenticated");
@@ -63,7 +65,11 @@ export function authorization(
         .for("share");
       if (!member) return missing();
       if (!action || !grants.get(member.role)?.includes(action)) return denied(403, "forbidden");
-      const body = await handle(projectScope(tx, member.organizationId, action));
+      const body = await handle({
+        ...projectScope(tx, member.organizationId, action),
+        tx,
+        userId: session.user.id,
+      });
       return body === undefined ? missing() : { status: 200, body };
     });
   };

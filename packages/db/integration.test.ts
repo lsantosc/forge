@@ -435,6 +435,8 @@ test("LSAC20 C29 - reconcile before validating FK", async () => {
     await Bun.write(journal, JSON.stringify(meta));
     expect(run(`${dir.split("/").pop()}/migrate`, { DATABASE_URL: target.href })[0]).toBe(0);
     await legacy`insert into forge.organizations(slug) values ('legacy')`;
+    await legacy`insert into forge.projects(organization_id,slug) select id,'legacy' from forge.organizations`;
+    await legacy`insert into forge.tasks(organization_id,project_id,key) select organization_id,id,'old-task' from forge.projects`;
     await legacy`insert into forge.memberships select id,'old','admin' from forge.organizations`;
     expect(migrate(target.href)).toEqual([1, "", "migration failed orphan_memberships"]);
     await legacy`insert into auth."user"(id,email,name) values ('a','a@example.org','A'),('b','b@example.org','B')`;
@@ -444,6 +446,9 @@ test("LSAC20 C29 - reconcile before validating FK", async () => {
     await legacy`insert into auth."user"(id,email,name) values ('old','c@example.org','C')`;
     expect(migrate(target.href)).toEqual([0, "migration ok", ""]);
     expect(await legacy`select * from forge.memberships`).toHaveLength(3);
+    expect([...(await legacy`select key,title,description from forge.tasks`)]).toEqual([
+      { key: "old-task", title: null, description: null },
+    ]);
     await rejects(
       legacy`insert into forge.memberships select id,'unknown','reader' from forge.organizations`,
       "23503",

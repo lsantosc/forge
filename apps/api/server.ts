@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { mountCatalog } from "./catalog-http.js";
 import { authorization } from "./authorization.js";
 import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
@@ -33,9 +34,11 @@ export async function createApi(env: NodeJS.ProcessEnv) {
     req.headers["x-forge-peer"] = req.socket.remoteAddress;
     return handler(req, res);
   });
+  const authorize = authorization(auth, db, config.BETTER_AUTH_URL);
+  mountCatalog(app, authorize);
   return {
     app,
-    authorize: authorization(auth, db, config.BETTER_AUTH_URL),
+    authorize,
     async close() {
       try {
         await app.close();
