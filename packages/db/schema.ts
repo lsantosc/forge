@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  boolean,
+  index,
   check,
   foreignKey,
   pgSchema,
@@ -11,6 +13,74 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+
+export const auth = pgSchema("auth");
+const timestamps = () => ({
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull()
+    .$onUpdate(() => new Date()),
+});
+const expires = () => timestamp("expires_at", { withTimezone: true }).notNull();
+export const user = auth.table("user", {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().unique().notNull(),
+  emailVerified: boolean("email_verified").default(false).notNull(),
+  image: text(),
+  ...timestamps(),
+});
+const userId = () =>
+  text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" });
+export const session = auth.table(
+  "session",
+  {
+    id: text().primaryKey(),
+    userId: userId(),
+    token: text().unique().notNull(),
+    expiresAt: expires(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    ...timestamps(),
+  },
+  (t) => [index("session_user").on(t.userId)],
+);
+export const account = auth.table(
+  "account",
+  {
+    id: text().primaryKey(),
+    userId: userId(),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", {
+      withTimezone: true,
+    }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", {
+      withTimezone: true,
+    }),
+    scope: text(),
+    password: text(),
+    ...timestamps(),
+  },
+  (t) => [index("account_user").on(t.userId)],
+);
+export const verification = auth.table(
+  "verification",
+  {
+    id: text().primaryKey(),
+    identifier: text().notNull(),
+    value: text().notNull(),
+    expiresAt: expires(),
+    ...timestamps(),
+  },
+  (t) => [index("verification_identifier").on(t.identifier)],
+);
 
 export const forge = pgSchema("forge");
 const id = () => uuid().defaultRandom().primaryKey();
@@ -46,7 +116,9 @@ export const memberships = forge.table(
   "memberships",
   {
     organization_id: tenant(),
-    user_id: text().notNull(),
+    user_id: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
     role: text().notNull(),
   },
   (t) => [

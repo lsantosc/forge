@@ -25,9 +25,9 @@ Use `bun run test` para compilar e testar os workspaces, incluindo as
 entradas compiladas. O comando direto `bun test` faz outra descoberta
 de arquivos e pode incluir experimentos.
 
-Cada app em `apps/` imprime seu identificador e encerra. Após o build,
-`bun apps/api/dist/index.js` imprime `api`. As outras entradas são
-`web`, `cli`, `workflow-worker` e `runner`. Nenhuma precisa de Docker,
+A API requer configuração e banco conforme descrito abaixo. As entradas
+`web`, `cli`, `workflow-worker` e `runner` imprimem seu identificador
+e encerram. Nenhuma dessas quatro precisa de Docker,
 credenciais ou serviços ativos. O [experimento da LSAC-17](experiments/codex-app-server/README.md)
 tem instalação e testes independentes.
 
@@ -74,9 +74,9 @@ o histórico concluído. O build verifica os tipos dos testes sem distribuir o
 fake. Nenhuma dessas capacidades atesta suporte real do Codex.
 ## Banco do Forge
 
-O pacote `@forge/db` define o esquema `forge` no PostgreSQL 17. O Drizzle
+O pacote `@forge/db` define os esquemas `forge` e `auth` no PostgreSQL 17. O Drizzle
 registra migrações em `forge_migrations.__drizzle_migrations`. Reserve
-os dois esquemas para o Forge. Use um banco próprio, separado do Temporal.
+os três esquemas para o Forge. Use um banco próprio, separado do Temporal.
 Injete URLs PostgreSQL pelo ambiente local ou pelo gerenciador de segredos.
 Não as imprima, passe como argumentos ou inclua em commits e artefatos.
 
@@ -124,3 +124,100 @@ implementam RBAC, renovação de leases ou validação do fencing na publicaçã
    os dados e validar o destino. Volte à versão anterior da aplicação, troque
    a conexão para a restauração conferida, valide a leitura sentinela e só
    então reabra escritas. Preserve a origem até concluir a conferência.
+
+## Autenticação e autorização
+
+Use PostgreSQL 17. Após o build e as migrações, injete `DATABASE_URL`,
+`BETTER_AUTH_URL` (origem pública HTTPS sem barra final) e `BETTER_AUTH_SECRET`
+(segredo aleatório de pelo menos 32 caracteres, estável entre reinícios).
+HTTP é aceito apenas para desenvolvimento em loopback. Execute
+`bun run --cwd apps/api start`. O processo escuta em 127.0.0.1, porta
+`PORT` ou 3000. Publique na mesma origem via proxy TLS local. Preserve
+o cabeçalho Origin e não registre corpos, cookies ou credenciais no proxy.
+Cada processo limita por endereço do par TCP e rota, com 10 tentativas
+de login e 100 chamadas de cada outra rota em 60 segundos. Clientes atrás
+do mesmo proxy compartilham essa cota. O excesso retorna 429.
+
+### Provisionamento no host
+
+Crie a organização previamente. Entregue um objeto JSON por stdin a
+`bun run --silent --cwd apps/api provision`, sem flags, a partir de um
+gerenciador de segredos. Para uma conta nova inclua `name`, `email`,
+`password` (8 a 128 caracteres), `organizationSlug` e `role`.
+Para vincular uma conta existente, envie apenas os três campos abaixo.
+
+```json
+{"email":"membro@example.org","organizationSlug":"equipe","role":"reader"}
+```
+
+A saída JSON traz `status` igual a `created` ou `unchanged` (saída 0).
+Erros trazem `code` em stderr. Entrada inválida, organização ausente e
+conflito de papel retornam 2 (`invalid_input`, `organization_not_found`,
+`role_conflict`). Falha transacional retorna 1 (`provision_failed`).
+O comando não altera papéis ou senhas de contas existentes. O cadastro
+público está fechado.
+
+### Sessão HTTP
+
+Exemplo no cliente da mesma origem, com credenciais recebidas em memória.
+Não imprima as respostas de autenticação.
+
+```js
+async function verificarSessao(email, password) {
+  const post = (rota, dados) => fetch("/api/auth/" + rota, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(dados),
+  })
+  const login = await post("sign-in/email", { email, password })
+  if (!login.ok) throw Error(String(login.status))
+  try {
+    const resposta = await fetch("/api/auth/get-session")
+    if (!resposta.ok) throw Error(String(resposta.status))
+    return (await resposta.json())?.user.id
+  } finally {
+    const saida = await post("sign-out", {})
+    if (!saida.ok) throw Error(String(saida.status))
+  }
+}
+```
+
+POST exige Origin igual a BETTER_AUTH_URL (403 se divergente). Login
+inválido retorna 401. O cookie HttpOnly usa SameSite=Lax e Secure em HTTPS.
+Sem sessão válida, get-session responde 200 com `null`.
+
+Para operações de tenant em `/api/organizations/:slug/…`, passe a ação fixa
+da rota a `authorize` e use o contexto entregue ao handler. A API verifica o
+vínculo em cada transação. Reader pode ler, operator também executa e aprova,
+admin também administra. A API retorna 401 sem sessão, 404 para vínculo
+ou recurso ausente no tenant e 403 para ação negada. Somente a suíte
+`bun run test:db` monta as rotas de prova. O CRUD público fica na LSAC-21.
+
+### Reconciliação de vínculos e reversão
+
+Suspenda escritas e ensaie em cópia restaurada. A migração 0001 cria
+as tabelas de login antes da FK de 0002. Se `bun run db:migrate` retornar
+1 com `migration failed orphan_memberships`, mantenha a API desligada.
+Em sessão administrativa protegida, localize os vínculos pendentes.
+
+```sql
+SELECT m.organization_id, m.user_id, m.role
+FROM forge.memberships m
+LEFT JOIN auth."user" u ON u.id = m.user_id
+WHERE u.id IS NULL;
+```
+
+Confirme cada correspondência com o responsável pela organização. Para
+conta nova, provisione o mesmo papel na organização e confira o novo ID.
+Em transação, bloqueie os vínculos envolvidos e transfira a referência
+legada para o ID verificado. Se o par já existe, confirme o papel e arquive
+o mapeamento antes de consolidar a duplicata. Em caso de conflito, interrompa
+e peça a decisão do responsável. Nunca associe por semelhança de nome.
+Confira a consulta vazia, repita a migração e valide os papéis antes de liberar.
+
+Para reverter a API, preserve contas e vínculos. Se o escritor anterior
+exigir IDs externos, suspenda escritas e aplique uma migração compensatória
+versionada com `ALTER TABLE forge.memberships DROP CONSTRAINT memberships_user_id_user_id_fk`.
+Revalide os IDs e reaplique a FK em nova migração ao avançar. Não edite
+o histórico de migrações. Para retorno integral, use o procedimento de
+restauração acima.

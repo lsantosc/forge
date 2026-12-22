@@ -28,7 +28,9 @@ test("C3 - config and atomic rollback", async () => {
   expect(migrate("")).toEqual([1, "", "migration failed config"]);
   const dir = mkdtempSync(`${import.meta.dir}/.failure-`);
   try {
-    cpSync(`${import.meta.dir}/migrations`, `${dir}/migrations`, { recursive: true });
+    cpSync(`${import.meta.dir}/migrations`, `${dir}/migrations`, {
+      recursive: true,
+    });
     cpSync(`${import.meta.dir}/migrate.ts`, `${dir}/migrate.ts`);
     appendFileSync(`${dir}/migrations/0000_forge.sql`, "\n--> statement-breakpoint\nSELECT 1/0;");
 
@@ -70,7 +72,7 @@ test("C4 - backup and restore pre-migration state", async () => {
       expect((await restored`select n from sentinel`)[0].n).toBe(42);
       expect(await restored`select * from forge_migrations.__drizzle_migrations`).toHaveLength(0);
       expect(migrate(target.href)).toEqual([0, "migration ok", ""]);
-      expect(await restored`select * from forge_migrations.__drizzle_migrations`).toHaveLength(1);
+      expect(await restored`select * from forge_migrations.__drizzle_migrations`).toHaveLength(3);
     } finally {
       await restored.close();
     }
@@ -113,7 +115,9 @@ test("C6 - failing suite propagates case and exit status", () => {
       `${dir}/integration.test.ts`,
       'import {test,expect} from "bun:test"; test("sentinel failure",()=>expect(1).toBe(2));',
     );
-    const [status, out, err] = run(`${dir.split("/").pop()}/test-db`, { TEST_DATABASE_URL: url });
+    const [status, out, err] = run(`${dir.split("/").pop()}/test-db`, {
+      TEST_DATABASE_URL: url,
+    });
     expect(status).toBe(1);
     expect(`${out}${err}`).toContain("(fail) sentinel failure");
   } finally {
@@ -127,6 +131,10 @@ test("C9 - credentials never printed", () => {
   expect(migrate(invalid.href)).toEqual([1, "", "migration failed apply"]);
 });
 
+async function identity(id: string = uuid()) {
+  await db`insert into auth."user"(id,email,name) values (${id},${`${id}@example.org`},'Test')`;
+  return id;
+}
 function graph(slug: string) {
   const org = uuid(),
     project = uuid(),
@@ -142,14 +150,24 @@ function graph(slug: string) {
     organizations: { id: org, slug },
     memberships: { ...tenant, user_id: "user", role: "admin" },
     projects: { ...tenant, id: project, slug: "app" },
-    repositories: { ...tenant, id: repo, canonical_url: "https://git.example/org/repo" },
+    repositories: {
+      ...tenant,
+      id: repo,
+      canonical_url: "https://git.example/org/repo",
+    },
     credential_refs: { ...scope, id: uuid(), reference: uuid() },
     project_repositories: link,
     tasks: { ...scope, id: task, key: "T1" },
     runs: { ...link, id: run, task_id: task },
     steps: { ...tenant, id: step, run_id: run, position: 0 },
     sessions: { ...tenant, id: session, step_id: step },
-    events: { ...tenant, id: uuid(), session_id: session, sequence: 0, type: "start" },
+    events: {
+      ...tenant,
+      id: uuid(),
+      session_id: session,
+      sequence: 0,
+      type: "start",
+    },
     leases: {
       ...tenant,
       step_id: step,
@@ -179,6 +197,7 @@ const project = uuid();
 const repo = uuid();
 
 test("C11 - reconnect and read only A", async () => {
+  await identity("user");
   for (const g of [a, b])
     for (const table of Object.keys(g) as Table[]) await insert(table, g[table]);
   const connection = new SQL(url);
@@ -208,7 +227,7 @@ test("C11 - reconnect and read only A", async () => {
 test("C2 - rerun preserves history", async () => {
   const history = () => db`select * from forge_migrations.__drizzle_migrations`;
   const before = await history();
-  expect(before).toHaveLength(1);
+  expect(before).toHaveLength(3);
   expect(migrate()).toEqual([0, "migration ok", ""]);
   expect([...(await history())]).toEqual([...before]);
   expect(await db`select id from forge.events where id=${a.events.id}`).toHaveLength(1);
@@ -223,7 +242,7 @@ test("C12 - duplicate keys", async () => {
 });
 test("C13 - orphan and foreign parents on insert and update", async () => {
   const parents = {
-    memberships: { user_id: uuid() },
+    memberships: { user_id: await identity() },
     projects: { slug: "other" },
     repositories: { canonical_url: "https://git.example/org/new" },
     credential_refs: { reference: uuid() },
@@ -267,9 +286,17 @@ test("C14 - required keys and optional project", async () => {
 });
 test("C15 - member roles", async () => {
   for (const role of ["admin", "operator", "reader"])
-    await insert("memberships", { ...a.memberships, user_id: uuid(), role });
+    await insert("memberships", {
+      ...a.memberships,
+      user_id: await identity(),
+      role,
+    });
   await rejects(
-    insert("memberships", { ...a.memberships, user_id: uuid(), role: "owner" }),
+    insert("memberships", {
+      ...a.memberships,
+      user_id: await identity(),
+      role: "owner",
+    }),
     "23514",
   );
 });
@@ -300,7 +327,10 @@ test("C18 - canonical identity", async () => {
     await rejects(insert("repositories", { organization_id: org, canonical_url }), "23514");
 });
 test("C19 - shared repository", async () => {
-  await insert("project_repositories", { ...a.project_repositories, project_id: project });
+  await insert("project_repositories", {
+    ...a.project_repositories,
+    project_id: project,
+  });
   expect(
     await db`select * from forge.project_repositories where repository_id=${a.repositories.id}`,
   ).toHaveLength(2);
@@ -378,3 +408,47 @@ test("C28 - lower bounds", async () => {
 });
 test("C5 - PostgreSQL integration complete", async () =>
   expect((await db`select current_database() as name`)[0].name).toBe(name));
+
+test("LSAC20 C28 - reject unknown identities", async () => {
+  await rejects(insert("memberships", { ...a.memberships, user_id: uuid() }), "23503");
+});
+test("LSAC20 C30 - preserve linked accounts", async () => {
+  await rejects(db`delete from auth."user" where id='user'`, "23503");
+});
+test("LSAC20 C29 - reconcile before validating FK", async () => {
+  const copy = `${name}_legacy`;
+  const target = new URL(url);
+  target.pathname = `/${copy}`;
+  const dir = mkdtempSync(`${import.meta.dir}/.legacy-`);
+  await db`create database ${db(copy)}`;
+  const legacy = new SQL(target.href);
+  try {
+    cpSync(`${import.meta.dir}/migrations`, `${dir}/migrations`, {
+      recursive: true,
+    });
+    cpSync(`${import.meta.dir}/migrate.ts`, `${dir}/migrate.ts`);
+    const journal = `${dir}/migrations/meta/_journal.json`;
+    const meta = await Bun.file(journal).json();
+    meta.entries = meta.entries.slice(0, 1);
+    await Bun.write(journal, JSON.stringify(meta));
+    expect(run(`${dir.split("/").pop()}/migrate`, { DATABASE_URL: target.href })[0]).toBe(0);
+    await legacy`insert into forge.organizations(slug) values ('legacy')`;
+    await legacy`insert into forge.memberships select id,'old','admin' from forge.organizations`;
+    expect(migrate(target.href)).toEqual([1, "", "migration failed orphan_memberships"]);
+    await legacy`insert into auth."user"(id,email,name) values ('a','a@example.org','A'),('b','b@example.org','B')`;
+    await legacy`insert into forge.memberships select organizations.id, u.id,'reader' from forge.organizations cross join auth."user" u`;
+    expect(migrate(target.href)).toEqual([1, "", "migration failed orphan_memberships"]);
+    expect(await legacy`select * from forge.memberships`).toHaveLength(3);
+    await legacy`insert into auth."user"(id,email,name) values ('old','c@example.org','C')`;
+    expect(migrate(target.href)).toEqual([0, "migration ok", ""]);
+    expect(await legacy`select * from forge.memberships`).toHaveLength(3);
+    await rejects(
+      legacy`insert into forge.memberships select id,'unknown','reader' from forge.organizations`,
+      "23503",
+    );
+  } finally {
+    await legacy.close();
+    await db`drop database ${db(copy)}`;
+    rmSync(dir, { recursive: true });
+  }
+});

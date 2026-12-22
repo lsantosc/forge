@@ -6,7 +6,7 @@
   "scripts": {
     "postinstall": "bun scripts/check-lock.ts",
     "db:migrate": "bun packages/db/migrate.ts",
-    "test:db": "bun packages/db/test-db.ts",
+    "test:db": "bun --bun turbo run build --filter=@forge/api && bun packages/db/test-db.ts",
     "build": "bun --bun turbo run build",
     "lint": "bun --bun biome lint apps packages tests scripts",
     "test": "bun test ./tests/lock.test.ts && bun --bun turbo run test"
