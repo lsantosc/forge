@@ -16,7 +16,8 @@ bun run test
 
 Cada comando retorna 0 em caso de sucesso. Em caso de falha, consulte o
 arquivo e a tarefa no log. Se o manifesto mudou intencionalmente, rode
-`bun install` e revise o diff de `bun.lock` antes de versioná-lo.
+`bun install` e revise o diff de `bun.lock` antes de versioná-lo. O postinstall compara as dependências de cada
+workspace com o lockfile, inclusive quando outro pacote já usa a mesma versão.
 
 O build compila primeiro os contratos Zod de `packages/contracts` e usa
 a configuração strict de `packages/tsconfig`. O lint usa Biome nos fontes.
