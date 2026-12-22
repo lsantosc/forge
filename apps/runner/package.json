@@ -1,0 +1,11 @@
+{
+  "name": "@forge/runner",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun --bun tsc",
+    "test": "bun test ./ ../../tests/entry.test.ts"
+  },
+  "dependencies": { "@forge/contracts": "workspace:*" },
+  "devDependencies": { "@forge/tsconfig": "workspace:*" }
+}
