@@ -132,7 +132,7 @@ test("C9 - credentials never printed", () => {
 });
 
 async function identity(id: string = uuid()) {
-  await db`insert into auth."user"(id,email,name) values (${id},${id + "@example.org"},'Test')`;
+  await db`insert into auth."user"(id,email,name) values (${id},${`${id}@example.org`},'Test')`;
   return id;
 }
 function graph(slug: string) {
