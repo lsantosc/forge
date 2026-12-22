@@ -1,0 +1,12 @@
+{"prova":"C2","resultado":"ok","motivo":"ok","versions":{"nestRuntime":"1.4.0","bun":"1.4.0","typescript":"5.9.3","@nestjs/core":"12.7.4","better-auth":"1.7.31","@temporalio/worker":"1.28.0","codex":"0.173.0","docker":"29.8.2","compose":"5.5.0","temporal":"1.33.0","workerRuntime":"1.4.0"},"project":"forge17-787e8590-e975-46b6-aab7-ccf660d2a6ab"}
+{"prova":"C3","resultado":"ok","motivo":"ok"}
+{"prova":"C4","resultado":"ok","motivo":"ok"}
+{"prova":"C5","resultado":"ok","motivo":"ok"}
+{"prova":"C6","resultado":"ok","motivo":"ok","conversation":"T1","turn":"U1","events":["turn/started","item/started","item/completed","item/started","item/completed","turn/completed"]}
+{"prova":"C9","resultado":"ok","motivo":"ok"}
+{"prova":"C10","resultado":"ok","motivo":"ok"}
+{"prova":"C11","resultado":"ok","motivo":"ok"}
+{"prova":"C12","resultado":"ok","motivo":"ok"}
+{"prova":"C13","resultado":"ok","motivo":"ok"}
+{"prova":"C17","resultado":"ok","motivo":"ok"}
+{"total":11,"pendentes":0}
