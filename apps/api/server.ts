@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { authorization } from "./authorization.js";
 import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -34,8 +35,7 @@ export async function createApi(env: NodeJS.ProcessEnv) {
   });
   return {
     app,
-    auth,
-    sql,
+    authorize: authorization(auth, db, config.BETTER_AUTH_URL),
     async close() {
       try {
         await app.close();
