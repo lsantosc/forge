@@ -42,3 +42,4 @@ export interface AgentAdapter {
   open(): Promise<AgentSession>;
   resume?(sessionId: string): Promise<AgentSession>;
 }
+export * from "./catalog.js";

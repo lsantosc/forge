@@ -1,0 +1,12 @@
+{
+  "name": "@forge/db",
+  "private": true,
+  "type": "module",
+  "exports": "./dist/schema.js",
+  "scripts": {
+    "build": "bun --bun tsc",
+    "generate": "bun --bun drizzle-kit generate --dialect postgresql --schema ./schema.ts --out migrations"
+  },
+  "dependencies": { "drizzle-orm": "0.45.4" },
+  "devDependencies": { "@forge/tsconfig": "workspace:*", "drizzle-kit": "0.31.11" }
+}
