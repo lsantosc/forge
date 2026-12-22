@@ -225,10 +225,20 @@ export const steps = forge.table(
   ],
 );
 
-export const sessions = forge.table("sessions", { ...entity(), step_id: uuid().notNull() }, (t) => [
-  scoped(t),
-  parent(t, t.step_id, steps),
-]);
+export const sessions = forge.table(
+  "sessions",
+  {
+    ...entity(),
+    step_id: uuid().notNull(),
+    native_id: text(),
+    context: jsonb(),
+  },
+  (t) => [
+    scoped(t),
+    parent(t, t.step_id, steps),
+    check("session_identity", sql`(${t.native_id} is null) = (${t.context} is null)`),
+  ],
+);
 
 export const events = forge.table(
   "events",
@@ -237,6 +247,7 @@ export const events = forge.table(
     session_id: uuid().notNull(),
     sequence: ordinal(),
     type: text().notNull(),
+    data: jsonb(),
     occurred_at: timestamp({ withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [

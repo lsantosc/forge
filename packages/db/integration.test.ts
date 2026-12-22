@@ -72,7 +72,7 @@ test("C4 - backup and restore pre-migration state", async () => {
       expect((await restored`select n from sentinel`)[0].n).toBe(42);
       expect(await restored`select * from forge_migrations.__drizzle_migrations`).toHaveLength(0);
       expect(migrate(target.href)).toEqual([0, "migration ok", ""]);
-      expect(await restored`select * from forge_migrations.__drizzle_migrations`).toHaveLength(4);
+      expect(await restored`select * from forge_migrations.__drizzle_migrations`).toHaveLength(5);
     } finally {
       await restored.close();
     }
@@ -229,7 +229,7 @@ test("C11 - reconnect and read only A", async () => {
 test("C2 - rerun preserves history", async () => {
   const history = () => db`select * from forge_migrations.__drizzle_migrations`;
   const before = await history();
-  expect(before).toHaveLength(4);
+  expect(before).toHaveLength(5);
   expect(migrate()).toEqual([0, "migration ok", ""]);
   expect([...(await history())]).toEqual([...before]);
   expect(await db`select id from forge.events where id=${a.events.id}`).toHaveLength(1);
@@ -437,6 +437,26 @@ test("LSAC20 C29 - reconcile before validating FK", async () => {
     await legacy`insert into forge.organizations(slug) values ('legacy')`;
     await legacy`insert into forge.projects(organization_id,slug) select id,'legacy' from forge.organizations`;
     await legacy`insert into forge.tasks(organization_id,project_id,key) select organization_id,id,'old-task' from forge.projects`;
+    const { repositories, project_repositories, tasks, runs, steps, sessions, events } =
+      graph("legacy");
+    const [{ id: organization_id }] = await legacy`select id from forge.organizations`;
+    const [{ id: project_id }] = await legacy`select id from forge.projects`;
+    for (const [name, row] of Object.entries({
+      repositories,
+      project_repositories,
+      tasks,
+      runs,
+      steps,
+      sessions,
+      events: { ...events, sequence: 7 },
+    })) {
+      const data = {
+        ...row,
+        organization_id,
+        ...("project_id" in row ? { project_id } : {}),
+      };
+      await legacy`insert into forge.${legacy(name)} ${legacy(data)}`;
+    }
     await legacy`insert into forge.memberships select id,'old','admin' from forge.organizations`;
     expect(migrate(target.href)).toEqual([1, "", "migration failed orphan_memberships"]);
     await legacy`insert into auth."user"(id,email,name) values ('a','a@example.org','A'),('b','b@example.org','B')`;
@@ -446,9 +466,21 @@ test("LSAC20 C29 - reconcile before validating FK", async () => {
     await legacy`insert into auth."user"(id,email,name) values ('old','c@example.org','C')`;
     expect(migrate(target.href)).toEqual([0, "migration ok", ""]);
     expect(await legacy`select * from forge.memberships`).toHaveLength(3);
-    expect([...(await legacy`select key,title,description from forge.tasks`)]).toEqual([
-      { key: "old-task", title: null, description: null },
+    expect([
+      ...(await legacy`select e.id,e.sequence::text,e.type,e.data,s.context,s.native_id from forge.sessions s join forge.events e on s.id=e.session_id`),
+    ]).toEqual([
+      {
+        id: events.id,
+        sequence: "7",
+        type: "start",
+        data: null,
+        context: null,
+        native_id: null,
+      },
     ]);
+    expect([
+      ...(await legacy`select key,title,description from forge.tasks where key='old-task'`),
+    ]).toEqual([{ key: "old-task", title: null, description: null }]);
     await rejects(
       legacy`insert into forge.memberships select id,'unknown','reader' from forge.organizations`,
       "23503",
