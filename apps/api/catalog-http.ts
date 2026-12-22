@@ -6,6 +6,7 @@ import {
   paginated,
   prefix,
   idempotencyKey,
+  historyPage,
   page,
   uuid,
   type Operation,
@@ -29,7 +30,7 @@ function decode(raw: Buffer | undefined) {
 function input(raw: string, req: Request, op: Operation) {
   const [method, , schema] = catalog[op];
   const params: Params = {};
-  for (const name of ["projectId", "repositoryId", "taskId"] as const) {
+  for (const name of ["projectId", "repositoryId", "taskId", "sessionId"] as const) {
     const value = req.params[name];
     if (value !== undefined) params[name] = uuid.parse(value).toLowerCase();
   }
@@ -38,7 +39,7 @@ function input(raw: string, req: Request, op: Operation) {
     if (!paginated.has(op) || key in query) throw invalid();
     query[key] = key === "limit" && /^\d+$/.test(value) ? Number(value) : value;
   }
-  const pagination = page.parse(query);
+  const pagination = (op === "history" ? historyPage : page).parse(query);
   const header = req.headers["idempotency-key"];
   const key = header === undefined ? undefined : idempotencyKey.parse(header);
   if (key && method !== "POST") throw invalid();

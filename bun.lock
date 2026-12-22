@@ -42,6 +42,7 @@
       "name": "@forge/runner",
       "dependencies": {
         "@forge/contracts": "workspace:*",
+        "@forge/db": "workspace:*",
       },
       "devDependencies": {
         "@forge/tsconfig": "workspace:*",
@@ -77,6 +78,7 @@
     "packages/db": {
       "name": "@forge/db",
       "dependencies": {
+        "@forge/contracts": "workspace:*",
         "drizzle-orm": "0.45.4",
       },
       "devDependencies": {

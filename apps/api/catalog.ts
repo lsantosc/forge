@@ -1,3 +1,4 @@
+import { readHistory } from "@forge/db/history";
 import { sql, type SQL } from "drizzle-orm";
 import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import type { Operation } from "@forge/contracts";
@@ -24,7 +25,12 @@ type Input = {
   defaultRepositoryId?: string | null;
 };
 type Context = { tx: BunSQLDatabase; organizationId: string; userId: string };
-export type Params = { projectId?: string; repositoryId?: string; taskId?: string };
+export type Params = {
+  projectId?: string;
+  repositoryId?: string;
+  taskId?: string;
+  sessionId?: string;
+};
 export async function perform(
   { tx, organizationId: org }: Context,
   op: Operation,
@@ -55,6 +61,12 @@ export async function perform(
   if (p && !["project", "renameProject", "deleteProject"].includes(op))
     await one(sql`select id from forge.projects where ${project} for key share`);
   switch (op) {
+    case "history":
+      return readHistory(
+        tx,
+        { organizationId: org, sessionId: required(params.sessionId) },
+        { limit, after },
+      );
     case "projects":
       return list(sql`select id,slug from forge.projects where organization_id=${org}`);
     case "project":

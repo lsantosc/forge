@@ -18,6 +18,7 @@ try {
         "./integration.test.ts",
         "../../apps/api/auth.integration.test.ts",
         "../../apps/api/catalog.integration.test.ts",
+        "../../apps/api/history.integration.test.ts",
       ]) {
         const result = Bun.spawnSync(
           [process.execPath, "test", `${import.meta.dir}/${suite}`, "--timeout", "30000"],

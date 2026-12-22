@@ -374,3 +374,41 @@ await enviar("POST", path + "/tasks", { key: "L-1", title: "Revisar checkout" })
 - Envie o corpo em JSON. Use HTTPS canônico sem credenciais, query,
   fragmento, barra final ou sufixo .git, com host minúsculo. Dados inválidos
   retornam 400 `invalid_input`. Não envie segredos nos cadastros.
+
+## Histórico de sessões (LSAC-31)
+
+Com PostgreSQL 17 e as variáveis de banco e autenticação descritas acima, execute
+`bun run build` e `bun run db:migrate`. A migração 0004 mantém o histórico
+anterior com contexto nulo. Para reverter a aplicação, pare os novos produtores e
+preserve as colunas. A leitura não inicia processos Codex.
+
+No runner use `openRecorded(db, registry, options, secrets)` ou
+`resumeRecorded(db, registry, options, sessionId, secrets)` de
+`apps/runner/history.ts`. Passe a conexão Drizzle, o registry exclusivo do
+perfil e workspace autorizados e os valores secretos conhecidos pelo processo.
+O chamador confiável fornece `organizationId`, `stepId`, `adapterId`,
+`adapterVersion`, `agentVersion` e `workspaceRef` lógico. Não use caminhos,
+tokens ou IDs fornecidos por usuários como contexto. Preserve o mesmo vínculo
+entre referência, workspace e perfil ao recriar o registry. Somente o
+responsável exclusivo pela etapa pode retomar após interrupção.
+
+Use o UUID Forge retornado em `id` para a retomada. Consuma o stream de
+`prompt(text)` até o terminal e chame `dispose()` em finally. O stream ao vivo
+é privado. Não registre entradas, saídas, segredos ou o ID nativo nos logs.
+O histórico guarda apenas metadados dos deltas. Uma queda perde o texto parcial.
+Na retomada, um turno aberto recebe `failed/runner_interrupted` antes de
+`resumed`, sem executar novamente o prompt. O suporte depende da capability
+do adapter e da disponibilidade do perfil original. Em falha de confirmação
+reconcilie o histórico antes de continuar. Repita escritas com a sequência e
+o conteúdo sanitizado originais. Lacunas e conflitos são rejeitados.
+
+Membros autenticados consultam
+`GET /api/organizations/:slug/sessions/:sessionId/history?limit=20`.
+A resposta contém `session`, `items` e `nextCursor`. Passe o cursor decimal como
+`after` exclusivo até receber null. Preserve as sequências como strings.
+O limite é de 1 a 100. O contrato completo fica em `apps/api/openapi.json`.
+
+Para reproduzir, configure `TEST_DATABASE_URL` apontando a um servidor de
+teste com permissão de criar bancos. Rode `bun run test:db` para as provas
+LSAC31 com credenciais sintéticas, inclusive o App Server simulado, e
+`bun run test` para as suítes locais. Nenhuma conta de agente é necessária.

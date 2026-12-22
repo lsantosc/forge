@@ -7,6 +7,7 @@ import {
   idempotencyKey,
   uuid,
   slug,
+  historyPage,
   page,
 } from "@forge/contracts";
 import { z } from "zod";
@@ -23,7 +24,7 @@ for (const op of operations) {
     schema: schema(name === "slug" ? slug : uuid),
   }));
   if (paginated.has(op))
-    for (const [name, param] of Object.entries(page.shape))
+    for (const [name, param] of Object.entries((op === "history" ? historyPage : page).shape))
       parameters.push({ name, in: "query", schema: schema(param) });
   if (method === "POST")
     parameters.push({

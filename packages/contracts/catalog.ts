@@ -1,3 +1,4 @@
+import { historyResponse } from "./history.js";
 import { z } from "zod";
 
 export const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/);
@@ -38,6 +39,7 @@ const p = "/projects/:projectId",
   r = "/repositories/:repositoryId",
   t = `${p}/tasks/:taskId`;
 export const catalog = {
+  history: ["GET", "/sessions/:sessionId/history", null, historyResponse],
   projects: ["GET", "/projects", null, list(Project)],
   project: ["GET", p, null, Project],
   createProject: ["POST", "/projects", project, Project],
@@ -69,7 +71,13 @@ export const catalog = {
 } as const;
 export type Operation = keyof typeof catalog;
 export const operations = Object.keys(catalog) as Operation[];
-export const paginated = new Set<Operation>(["projects", "repositories", "links", "tasks"]);
+export const paginated = new Set<Operation>([
+  "history",
+  "projects",
+  "repositories",
+  "links",
+  "tasks",
+]);
 export const prefix = "/api/organizations/:slug";
 export const actionFor = (op: Operation) =>
   catalog[op][0] === "GET"

@@ -58,6 +58,19 @@ export class CodexAdapter implements AgentAdapter {
   open() {
     return this.connect();
   }
+  // Only the runner can supply a session resolved from its authorized scope.
+  async resumeStored(state: Awaited<ReturnType<typeof import("@forge/db/history").sessionState>>) {
+    if (state.context.adapterId !== this.id)
+      throw new AgentError("session_not_found");
+    if (this.threads.has(state.nativeId)) return this.resume(state.nativeId);
+    this.threads.set(state.nativeId, "closed");
+    try {
+      return await this.resume(state.nativeId);
+    } catch (error) {
+      if (this.threads.get(state.nativeId) === "closed") this.threads.delete(state.nativeId);
+      throw error;
+    }
+  }
   async resume(id: string) {
     if (!this.threads.has(id)) throw new AgentError("session_not_found");
     if (this.threads.get(id) === "open") throw new AgentError("session_busy");
@@ -97,7 +110,7 @@ export class CodexAdapter implements AgentAdapter {
       )
         throw new AgentError("protocol_error");
       const id = identifier(object(thread).id);
-      if (threadId && threadId !== id)
+      if (threadId && (threadId !== id || (object(thread).cwd !== undefined && object(thread).cwd !== this.context.cwd)))
         throw new AgentError("session_not_found");
       if (!threadId && this.threads.has(id))
         throw new AgentError("session_busy");

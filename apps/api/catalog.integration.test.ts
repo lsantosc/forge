@@ -576,7 +576,7 @@ test("LSAC21 C33 - OpenAPI matches HTTP catalog", async () => {
   expect(spec.components.securitySchemes.session.in).toBe("cookie");
   const expected = routes();
   expect(Object.values(spec.paths).flatMap((value) => Object.keys(value as object))).toHaveLength(
-    expected.length,
+    expected.length + 1,
   );
   for (const [method, path, body] of expected) {
     const templated = path
