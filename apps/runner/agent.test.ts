@@ -1,4 +1,6 @@
-import { expect, test } from "bun:test";
+import type { AgentEvent } from "@forge/contracts";
+import { FakeAgentAdapter } from "./testing/fake.js";
+import { expect, test, mock, spyOn } from "bun:test";
 import { AgentRegistry } from "./registry.js";
 
 function setup() {
@@ -6,9 +8,9 @@ function setup() {
   const adapter = {
     id: "fake",
     capabilities: ["approval", "interrupt"] as const,
-    open: async () => {
+    open: mock(async () => {
       throw Error("unexpected open");
-    },
+    }),
   };
   registry.register(adapter);
   return { registry, adapter };
@@ -58,10 +60,8 @@ test("C21 - invalid input", () => {
     () => registry.register({ ...adapter, id: " " }),
   ])
     expect(call).toThrow(expect.objectContaining({ code: "invalid_request" }));
+  expect(adapter.open).not.toHaveBeenCalled();
 });
-
-import { FakeAgentAdapter } from "./testing/fake.js";
-import type { AgentEvent } from "@forge/contracts";
 
 const success: AgentEvent[] = [
   { type: "text_delta", text: "ol" },
@@ -117,6 +117,14 @@ test("C9 - independent sessions", async () => {
   await session.dispose();
 });
 test("C10 - busy while streaming or waiting", async () => {
+  const { session: concurrent } = await fixture();
+  const first = concurrent.prompt("first");
+  const start = first.next();
+  await expect(concurrent.prompt("racing").next()).rejects.toThrow(
+    code("session_busy"),
+  );
+  expect((await start).value).toEqual(success[0]);
+  expect(await collect(first)).toEqual(success.slice(1));
   for (const text of ["success", "approval"]) {
     const { session } = await fixture();
     const stream = session.prompt(text);
@@ -248,9 +256,17 @@ test("C20 - minimal provider", async () => {
 });
 test("C24 - no prompt in diagnostics", async () => {
   const { session } = await fixture();
-  const events = await collect(session.prompt("failure:PRIVATE_MARKER"));
-  expect(events.at(-1)).toEqual({ type: "failed", code: "fake_failure" });
-  expect(JSON.stringify(events)).not.toContain("PRIVATE_MARKER");
+  const logs = (["log", "warn", "info", "error", "debug"] as const).map(
+    (method) => spyOn(console, method).mockImplementation(() => {}),
+  );
+  try {
+    const events = await collect(session.prompt("failure:PRIVATE_MARKER"));
+    for (const log of logs) expect(log.mock.calls).toEqual([]);
+    expect(events.at(-1)).toEqual({ type: "failed", code: "fake_failure" });
+    expect(JSON.stringify(events)).not.toContain("PRIVATE_MARKER");
+  } finally {
+    for (const log of logs) log.mockRestore();
+  }
 });
 
 test("a stale decision cannot authorize a new action after resume", async () => {
