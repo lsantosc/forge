@@ -69,7 +69,7 @@ export const repositories = forge.table(
     unique().on(t.organization_id, t.canonical_url),
     check(
       "canonical_git_url",
-      sql`${t.canonical_url} ~ '^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(/[^/?#[:space:]]+)+$' AND ${t.canonical_url} !~ '[.]git$'`,
+      sql`${t.canonical_url} ~ '^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(/[^/?#[:space:]]+)+$' AND ${t.canonical_url} !~ '[.]git$'`,
     ),
   ],
 );

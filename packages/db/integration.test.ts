@@ -105,6 +105,21 @@ test("C6 - missing test configuration", () =>
     "",
     "test:db missing TEST_DATABASE_URL",
   ]));
+test("C6 - failing suite propagates case and exit status", () => {
+  const dir = mkdtempSync(`${import.meta.dir}/.failure-`);
+  try {
+    cpSync(`${import.meta.dir}/test-db.ts`, `${dir}/test-db.ts`);
+    appendFileSync(
+      `${dir}/integration.test.ts`,
+      'import {test,expect} from "bun:test"; test("sentinel failure",()=>expect(1).toBe(2));',
+    );
+    const [status, out, err] = run(`${dir.split("/").pop()}/test-db`, { TEST_DATABASE_URL: url });
+    expect(status).toBe(1);
+    expect(`${out}${err}`).toContain("(fail) sentinel failure");
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
 test("C9 - credentials never printed", () => {
   const invalid = new URL(url);
   invalid.password = uuid();
@@ -195,7 +210,7 @@ test("C2 - rerun preserves history", async () => {
   const before = await history();
   expect(before).toHaveLength(1);
   expect(migrate()).toEqual([0, "migration ok", ""]);
-  expect((await history())[0]).toEqual(before[0]);
+  expect([...(await history())]).toEqual([...before]);
   expect(await db`select id from forge.events where id=${a.events.id}`).toHaveLength(1);
 });
 test("C12 - duplicate keys", async () => {
@@ -247,6 +262,7 @@ test("C14 - required keys and optional project", async () => {
       await rejects(insert(table as Table, { ...row, [key]: null }), "23502");
     }
   }
+  await rejects(insert("events", { ...fresh(a.events), sequence: 3, occurred_at: null }), "23502");
   await insert("credential_refs", { organization_id: org, reference: uuid() });
 });
 test("C15 - member roles", async () => {
@@ -261,6 +277,7 @@ test("C16 - opaque references", () =>
   rejects(insert("credential_refs", { organization_id: org, reference: "invalid" }), "22P02"));
 test("C17 - restricted deletion", async () => {
   await rejects(db`delete from forge.projects where id=${a.projects.id}`, "23503");
+  await rejects(db`delete from forge.projects where id=${project}`, "23503");
   const free = uuid();
   await insert("projects", { ...a.projects, id: free, slug: "unused" });
   expect(await db`delete from forge.projects where id=${free} returning id`).toHaveLength(1);
@@ -270,6 +287,9 @@ test("C18 - canonical identity", async () => {
     await rejects(insert(table, { ...fresh(a[table]), slug: "Forge" }), "23514");
   for (const canonical_url of [
     "http://git.example/a",
+    "https://git..example/org/test",
+    "https://git-.example/org/test",
+    "https://git.-example/org/test",
     "https://git.example/a.git",
     "https://GIT.example/a",
     "https://git.example/a/",
@@ -342,6 +362,11 @@ test("C27 - concurrent contenders", async () => {
     );
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(results.find((r) => r.status === "rejected")?.reason.errno).toBe("23505");
+    await db`update forge.leases set expires_at=now()-interval '1 second' where step_id=${step.id}`;
+    expect(
+      await db`select * from forge.leases where step_id=${step.id} and expires_at < now()`,
+    ).toHaveLength(1);
+    await rejects(insert("leases", { ...a.leases, step_id: step.id }), "23505");
   } finally {
     await other.close();
   }

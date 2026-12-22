@@ -66,7 +66,7 @@ CREATE TABLE "forge"."repositories" (
 	"canonical_url" text NOT NULL,
 	CONSTRAINT "repositories_organization_id_id_unique" UNIQUE("organization_id","id"),
 	CONSTRAINT "repositories_organization_id_canonical_url_unique" UNIQUE("organization_id","canonical_url"),
-	CONSTRAINT "canonical_git_url" CHECK ("forge"."repositories"."canonical_url" ~ '^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(/[^/?#[:space:]]+)+$' AND "forge"."repositories"."canonical_url" !~ '[.]git$')
+	CONSTRAINT "canonical_git_url" CHECK ("forge"."repositories"."canonical_url" ~ '^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(/[^/?#[:space:]]+)+$' AND "forge"."repositories"."canonical_url" !~ '[.]git$')
 );
 --> statement-breakpoint
 CREATE TABLE "forge"."runs" (

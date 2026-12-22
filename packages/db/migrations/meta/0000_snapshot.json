@@ -1,5 +1,5 @@
 {
-  "id": "a0d6f02b-2df3-4078-b093-f011d1280bc7",
+  "id": "890a22e0-4dcf-41df-8e3b-f5fde4175821",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -584,7 +584,7 @@
       "checkConstraints": {
         "canonical_git_url": {
           "name": "canonical_git_url",
-          "value": "\"forge\".\"repositories\".\"canonical_url\" ~ '^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(/[^/?#[:space:]]+)+$' AND \"forge\".\"repositories\".\"canonical_url\" !~ '[.]git$'"
+          "value": "\"forge\".\"repositories\".\"canonical_url\" ~ '^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(/[^/?#[:space:]]+)+$' AND \"forge\".\"repositories\".\"canonical_url\" !~ '[.]git$'"
         }
       },
       "isRLSEnabled": false
