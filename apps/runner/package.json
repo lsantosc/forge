@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun --bun tsc",
+    "build": "bun --bun tsc && bun --bun tsc -p tsconfig.test.json",
     "test": "bun test ./ ../../tests/entry.test.ts"
   },
   "dependencies": { "@forge/contracts": "workspace:*" },
