@@ -158,3 +158,56 @@ Saída 0 exige open, prompt, decline, accept, interrupt e resume com
 1 e o código sanitizado. O Docker remove o container ao sair. Para encerrar
 o acesso do perfil local, rode
 `CODEX_HOME="$HOME/.codex-forge-spike" codex -c 'cli_auth_credentials_store="file"' logout`.
+
+## Banco do Forge
+
+O pacote `@forge/db` define o esquema `forge` no PostgreSQL 17. O Drizzle
+registra migrações em `forge_migrations.__drizzle_migrations`. Reserve
+os dois esquemas para o Forge. Use um banco próprio, separado do Temporal.
+Injete URLs PostgreSQL pelo ambiente local ou pelo gerenciador de segredos.
+Não as imprima, passe como argumentos ou inclua em commits e artefatos.
+
+- Para instalar, configure `DATABASE_URL` com permissão de criar esquemas
+  e execute `bun run db:migrate` na raiz, uma instância por vez. Retorna
+  0 e `migration ok` mesmo se não há SQL pendente. Falhas retornam 1 e
+  `migration failed config` (variável ausente) ou `migration failed apply`
+  (conexão ou SQL). Verifique destino, permissões e migração antes de repetir.
+- Para testar, configure somente `TEST_DATABASE_URL` apontando a um servidor
+  local descartável, por TCP, com usuário explícito e privilégio CREATEDB.
+  Inclua host e porta, sem parâmetros de conexão. Tenha `pg_dump` e
+  `pg_restore` 17 ou posterior no PATH. Execute `bun run test:db`.
+  A suíte cria bancos temporários com prefixo forge_test_, verifica a
+  instalação, a recuperação e as restrições e remove os bancos que criou.
+  Confira o resumo e código 0. Código 1 identifica falha de configuração ou
+  caso de teste. No PR o job database executa essa suíte sem cache, separado
+  do job workspace. O fluxo local anterior continua sem PostgreSQL.
+- Para evoluir o esquema, altere `packages/db/schema.ts`, rode
+  `bun run --cwd packages/db generate`, revise SQL e metadados em
+  `packages/db/migrations` e versione ambos. Preserve migrações aplicadas.
+
+Cada organização tem slug único. Projetos e URLs canônicas de repositório
+são únicos por organização. Use slugs minúsculos e URLs HTTPS sem autenticação,
+query, fragmento, barra final ou sufixo .git. Uma tarefa pertence a um projeto.
+O run exige um repositório desse projeto. Cada etapa admite várias sessões e
+um lease. Eventos têm sequência única por sessão. A referência de credencial
+é um UUID opaco. Nunca persista o segredo. FKs bloqueiam exclusão com vínculos.
+Cada consulta ainda deve filtrar a organização autorizada. As FKs não
+implementam RBAC, renovação de leases ou validação do fencing na publicação.
+
+### Reversão da primeira migração
+
+1. Suspenda escritas. Registre esquemas, contagens, dados sentinela e histórico
+   de migrações, inclusive se ausente. Use configuração libpq protegida
+   (`PGSERVICE` e arquivo de senha privado). Em diretório seguro fora do Git,
+   execute `pg_dump -Fc -f antes.dump`. Proteja o backup como dado sensível.
+2. Restaure em banco vazio separado com os mesmos papéis. Selecione o serviço
+   de destino, confira `psql -c 'select current_database()'` e execute
+   `pg_restore --exit-on-error -d "$PGDATABASE" antes.dump`, com PGDATABASE
+   definido para o banco novo. Compare com o inventário, incluindo o histórico.
+3. Ensaie a migração em outra cópia restaurada. Uma falha de SQL reverte
+   as tabelas da transação, mas o controle vazio pode permanecer. Para voltar
+   ao estado exato use a restauração intacta. Nunca faça DROP em banco compartilhado.
+4. Se houve escritas posteriores, mantenha o tráfego suspenso até reconciliar
+   os dados e validar o destino. Volte à versão anterior da aplicação, troque
+   a conexão para a restauração conferida, valide a leitura sentinela e só
+   então reabra escritas. Preserve a origem até concluir a conferência.
