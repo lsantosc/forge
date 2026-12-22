@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { AgentError } from "./registry.js";
@@ -19,12 +20,49 @@ export function identifier(value: unknown) {
 
 function signal(pid: number, sig: NodeJS.Signals | 0) {
   try {
-    process.kill(-pid, sig);
+    process.kill(pid, sig);
     return true;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ESRCH") return false;
     throw new AgentError("cleanup_failed");
   }
+}
+
+// A shell may start a separate session. Capture descendants before the server
+// exits and check Linux start times before sending signals to individual PIDs.
+function linuxProcess(pid: number) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const fields = stat.slice(stat.lastIndexOf(") ") + 2).split(" ");
+    return { group: Number(fields[2]), start: fields[19] };
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw new AgentError("cleanup_failed");
+  }
+}
+function descendants(root: number) {
+  const outside = new Map<number, string>();
+  if (process.platform !== "linux") return outside;
+  const pending = new Set([root]);
+  for (const pid of pending) {
+    const dir = `/proc/${pid}/task`;
+    try {
+      for (const tid of readdirSync(dir)) {
+        const children = readFileSync(`${dir}/${tid}/children`, "utf8");
+        for (const child of children.trim().split(/\s+/).map(Number)) {
+          if (!child) continue;
+          const processInfo = linuxProcess(child);
+          if (!processInfo) continue;
+          pending.add(child);
+          if (processInfo.group !== root) outside.set(child, processInfo.start);
+        }
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+        throw new AgentError("cleanup_failed");
+    }
+  }
+  return outside;
 }
 
 export class AppServer {
@@ -137,17 +175,33 @@ export class AppServer {
       call.reject(new AgentError("process_exited"));
     const pid = this.child.pid;
     if (!pid) return;
+    let outside: Map<number, string>;
+    try {
+      outside = descendants(pid);
+    } catch (e) {
+      signal(-pid, "SIGKILL");
+      throw e;
+    }
+    const signalTree = (sig: NodeJS.Signals | 0) => {
+      let alive = signal(-pid, sig);
+      for (const [child, start] of outside) {
+        if (linuxProcess(child)?.start === start && signal(child, sig))
+          alive = true;
+        else outside.delete(child);
+      }
+      return alive;
+    };
     for (const sig of ["SIGTERM", "SIGKILL"] as const) {
       try {
-        if (!signal(pid, sig)) return;
+        if (!signalTree(sig)) return;
       } catch {
         await sleep(50);
-        if (!signal(pid, sig)) return;
+        if (!signalTree(sig)) return;
       }
       const until = performance.now() + 3000;
       while (performance.now() < until) {
         await sleep(20);
-        if (!signal(pid, 0)) return;
+        if (!signalTree(0)) return;
       }
     }
     throw new AgentError("cleanup_failed");

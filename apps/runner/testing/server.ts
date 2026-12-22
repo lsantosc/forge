@@ -13,6 +13,7 @@ const finish = (status = "completed") =>
 const delta = (delta: string) => notify("item/agentMessage/delta", { delta });
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params: p, result, error } = JSON.parse(line);
+  if (method) appendFileSync("methods", method + "\n");
   const reply = (result: unknown) => send({ id, result });
   if (method === "initialize") {
     writeFileSync(
@@ -28,6 +29,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "account/read")
     reply({ account: existsSync("empty") ? null : { type: "chatgpt" } });
   else if (method === "thread/start" || method === "thread/resume") {
+    writeFileSync("native", p.threadId ?? threadId);
     writeFileSync("thread", JSON.stringify(p));
     reply({
       thread: { id: p.threadId ?? threadId },
@@ -78,12 +80,36 @@ for await (const line of createInterface({ input: process.stdin })) {
       spawn("/bin/sh", ["-c", "trap '' TERM; echo $$ > child; exec sleep 60"], {
         stdio: "ignore",
       });
+      if (process.platform === "linux") {
+        spawn(
+          "/bin/sh",
+          ["-c", "trap '' TERM; echo $$ > detached; exec sleep 60"],
+          { stdio: "ignore", detached: true },
+        );
+        while (!existsSync("detached")) await Bun.sleep(5);
+      }
       while (!existsSync("child")) await Bun.sleep(5);
       delta("ready");
       continue;
     }
     if (mode === "unknown") {
       send({ id: 42, method: "unknown", params: { threadId, turnId } });
+      continue;
+    }
+    if (mode === "tools") {
+      for (const [id, type, status] of [
+        ["0", "agentMessage", "completed"],
+        ["1", "commandExecution", "declined"],
+        ["2", "commandExecution", "completed"],
+        ["3", "fileChange", "failed"],
+      ]) {
+        const item = { id, type, status };
+        notify("item/started", { item });
+        notify("item/started", { item });
+        notify("item/completed", { item });
+        notify("item/completed", { item });
+      }
+      finish();
       continue;
     }
     for (const n of mode === "pair" ? [1, 2] : [1]) {
@@ -102,7 +128,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({
         id: n,
         method: "item/" + type + "/requestApproval",
-        params: { threadId, turnId, itemId, command, cwd: process.cwd() },
+        params: {
+          threadId,
+          turnId,
+          itemId,
+          command: mode === "mismatch" ? "echo hello" : command,
+          cwd: process.cwd(),
+        },
       });
       if (mode === "expired") {
         notify("serverRequest/resolved", { requestId: n });
@@ -121,7 +153,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       finish("failed");
       continue;
     }
-    if (result.decision === "accept") writeFileSync("permitido.txt", "ok");
+    if (result.decision === "accept")
+      writeFileSync(mode === "file" ? "negado.txt" : "permitido.txt", "ok");
     notify("item/completed", {
       item: {
         id: String(id),

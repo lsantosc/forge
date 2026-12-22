@@ -27,6 +27,7 @@ try {
       started = false,
       finished = false;
     for await (const event of session.prompt(prompt)) {
+      check(!end);
       if (event.type === "text_delta") {
         text += event.text;
         if (scenario === "interrupt") await session.interrupt();
@@ -56,7 +57,7 @@ try {
     }
     check(end === (scenario === "interrupt" ? "cancelled" : "completed"));
     if (file) check(decided && started && finished);
-    return text.trim();
+    return text;
   }
   scenario = "prompt";
   check((await turn("Reply only forge-30. Do not use tools.")) === "forge-30");

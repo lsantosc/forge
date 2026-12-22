@@ -120,8 +120,9 @@ termina com `completed`, `cancelled` ou `failed` com código estável.
 Respostas RPC têm prazo de 120 s. A decisão humana pode demorar mais.
 Após 3 s sem confirmação de interrupção, o runner encerra o grupo com
 SIGTERM e, após outros 3 s, SIGKILL. Investigue `cleanup_failed` antes de
-reutilizar o workspace. Execute o runner em ambiente isolado por etapa,
-pois descendentes que criam outro grupo escapam dos sinais ao grupo original.
+reutilizar o workspace. No Linux, o runner consulta /proc antes de encerrar a árvore para alcançar
+também filhos que mudaram de grupo. Use isolamento externo por etapa para
+conter processos que já perderam o vínculo com o pai antes da inspeção.
 
 Para continuar após dispose, resolva o mesmo adapter exigindo `resume` e
 chame `resume(sessionId)` na mesma instância. O histórico persiste no perfil,

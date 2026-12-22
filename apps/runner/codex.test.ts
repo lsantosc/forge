@@ -65,6 +65,13 @@ test("C1 - isolated threads and ordered deltas", async () => {
   const x = await a.open(),
     y = await b.open();
   expect(x.id).not.toBe(y.id);
+  expect(x.id).toBe(a.read("native"));
+  expect(a.read("methods").trim().split("\n")).toEqual([
+    "initialize",
+    "initialized",
+    "account/read",
+    "thread/start",
+  ]);
   expect(JSON.parse(a.read("info"))).toMatchObject({
     home: a.home,
     profile: a.home,
@@ -90,6 +97,12 @@ test("C2 - empty account closes process", async () => {
 });
 test("C4 - tool identity only", async () => {
   const s = await fixture().open();
+  const events = await collect(s, "tools");
+  expect(events.filter((e) => e.type === "tool_started")).toEqual([
+    { type: "tool_started", itemId: "1", tool: "commandExecution" },
+    { type: "tool_started", itemId: "2", tool: "commandExecution" },
+    { type: "tool_started", itemId: "3", tool: "fileChange" },
+  ]);
   expect((await approval(s)).start).toEqual({
     type: "tool_started",
     itemId: "1",
@@ -99,6 +112,27 @@ test("C4 - tool identity only", async () => {
 test("C5 - file terminal omits raw payload", async () => {
   const s = await fixture().open(),
     { request, stream } = await approval(s, "file");
+  const events = await collect(await fixture().open(), "tools");
+  expect(events.filter((e) => e.type === "tool_completed")).toEqual([
+    {
+      type: "tool_completed",
+      itemId: "1",
+      tool: "commandExecution",
+      status: "declined",
+    },
+    {
+      type: "tool_completed",
+      itemId: "2",
+      tool: "commandExecution",
+      status: "completed",
+    },
+    {
+      type: "tool_completed",
+      itemId: "3",
+      tool: "fileChange",
+      status: "failed",
+    },
+  ]);
   await s.respond(request.requestId, "decline");
   expect((await stream.next()).value).toEqual({
     type: "tool_completed",
@@ -134,6 +168,25 @@ test("C7 - error taxonomy", async () => {
   }
 });
 test("C8 - diagnostics exclude sentinel", async () => {
+  if (!process.env.FORGE_SENTINEL_CHILD) {
+    const run = Bun.spawn(
+      [process.execPath, "test", import.meta.path, "-t", "C8 - diagnostics"],
+      {
+        env: { ...process.env, FORGE_SENTINEL_CHILD: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [out, err, exit] = await Promise.all([
+      new Response(run.stdout).text(),
+      new Response(run.stderr).text(),
+      run.exited,
+    ]);
+    expect(exit).toBe(0);
+    expect(out + err).toContain("(pass) C8 - diagnostics");
+    expect(out + err).not.toContain("SECRET_SENTINEL");
+    return;
+  }
   const previous = process.env.SENTINEL;
   process.env.SENTINEL = "SECRET_SENTINEL";
   try {
@@ -212,6 +265,16 @@ test("C12 - declined file", async () => {
   }
   expect(JSON.parse(f.read("decisions")).result.decision).toBe("decline");
   expect(existsSync(f.cwd + "/negado.txt")).toBeFalse();
+  const command = await approval(s);
+  await s.respond(command.request.requestId, "decline");
+  for await (const _ of command.stream) {
+  }
+  expect(existsSync(f.cwd + "/permitido.txt")).toBeFalse();
+  const patch = await approval(s, "file");
+  await s.respond(patch.request.requestId, "accept");
+  for await (const _ of patch.stream) {
+  }
+  expect(f.read("negado.txt")).toBe("ok");
 });
 test("C13 - stale or foreign approval", async () => {
   const expired = await fixture().open(),
@@ -238,6 +301,10 @@ test("C14 - fail closed", async () => {
   await collect(s, "unknown");
   expect(JSON.parse(f.read("decisions")).error.code).toBe(-32601);
   expect((await collect(s, "unsafe"))[1]).toMatchObject({ status: "declined" });
+  const mismatch = await collect(s, "mismatch");
+  expect(mismatch.some((e) => e.type === "approval_requested")).toBeFalse();
+  expect(mismatch[1]).toMatchObject({ status: "declined" });
+  expect(existsSync(f.cwd + "/permitido.txt")).toBeFalse();
   const { request } = await approval(s);
   await expect(
     // @ts-expect-error runtime boundary
@@ -263,7 +330,11 @@ test("C16 - kill resistant descendants only", async () => {
   await stream.next();
   const pid = Number(f.read("child"));
   process.kill(pid, 0);
+  const detached =
+    process.platform === "linux" ? Number(f.read("detached")) : undefined;
+  if (detached) process.kill(detached, 0);
   await s.interrupt();
+  if (detached) expect(() => process.kill(detached, 0)).toThrow();
   expect(() => process.kill(pid, 0)).toThrow();
   expect((await stream.next()).value).toEqual({ type: "cancelled" });
   expect((await collect(other, "text")).at(-1)).toEqual({ type: "completed" });
