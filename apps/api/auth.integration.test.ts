@@ -47,15 +47,29 @@ test("LSAC20 C23 - provision and link existing account", async () => {
   expect(rows.map((r: { role: string }) => r.role)).toEqual(["admin", "reader"]);
   expect(rows[0].user_id).toBe(rows[1].user_id);
 });
-test("LSAC20 C24 - repeat link", () => {
+async function existingLink() {
+  const rows = await db`select m.role, m.user_id, a.password from forge.memberships m
+    join forge.organizations o on o.id=m.organization_id
+    join auth."user" u on u.id=m.user_id
+    join auth.account a on a.user_id=u.id
+    where o.slug=${link.organizationSlug} and u.email=${link.email}`;
+  expect(rows).toHaveLength(1);
+  expect(rows[0].role).toBe("reader");
+  return rows[0];
+}
+test("LSAC20 C24 - repeat link", async () => {
+  const before = await existingLink();
   expect(provision(link)).toEqual([0, '{"status":"unchanged"}', ""]);
+  expect(Bun.deepEquals(before, await existingLink())).toBe(true);
 });
-test("LSAC20 C25 - invalid requests", () => {
+test("LSAC20 C25 - invalid requests", async () => {
+  const before = await existingLink();
   expect(provision({ ...link, role: "owner" })).toEqual(failure("invalid_input"));
   expect(provision({ ...link, organizationSlug: "unknown" })).toEqual(
     failure("organization_not_found"),
   );
   expect(provision({ ...link, role: "admin" })).toEqual(failure("role_conflict"));
+  expect(Bun.deepEquals(before, await existingLink())).toBe(true);
 });
 test("LSAC20 C26 - rollback failed membership", async () => {
   const email = "rollback@example.org";
@@ -100,7 +114,7 @@ async function enter() {
   expect(response.status).toBe(200);
   const header = response.headers.get("set-cookie") ?? "";
   expect(header).toMatch(/HttpOnly/i);
-  expect(header).toMatch(/Secure/i);
+  expect(header).toMatch(/;\s*Secure(?:;|$)/i);
   expect(header).toMatch(/SameSite=Lax/i);
   cookie = header.split(";")[0];
   id = (await response.json()).user.id;
@@ -148,14 +162,15 @@ test("LSAC20 C4 - revoke", async () => {
   expect((await res.json()).success).toBe(true);
   expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
 });
-const revoked = () => cookie;
 test("LSAC20 C5 - revoked, absent, forged and expired", async () => {
-  for (const value of [revoked(), "", `${cookie}bad`]) {
+  const revoked = cookie;
+  await enter();
+  for (const value of [revoked, "", `${cookie}bad`]) {
     const res = await call(get, undefined, value);
     expect(res.status).toBe(200);
     expect(await res.json()).toBeNull();
   }
-  await enter();
+  expect((await (await call(get, undefined, cookie)).json()).user.id).toBe(id);
   await db`update auth.session set expires_at=now()-interval '1 day' where user_id=${id}`;
   const res = await call(get, undefined, cookie);
   expect(res.status).toBe(200);
@@ -358,9 +373,13 @@ test("LSAC20 C17 - role change and revocation on same session", async () => {
   await role("south", "admin");
   expect((await operation("south", "administer")).status).toBe(200);
   await role("south", "reader");
-  expect((await operation("south", "administer")).status).toBe(403);
+  const denied = await operation("south", "administer");
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toEqual({ code: "forbidden" });
   await db`delete from forge.memberships where user_id=${id} and organization_id=(select id from forge.organizations where slug='south')`;
-  expect((await operation("south", "administer")).status).toBe(404);
+  const removed = await operation("south", "administer");
+  expect(removed.status).toBe(404);
+  expect(await removed.json()).toEqual({ code: "not_found" });
 });
 test("LSAC20 C21 - admin cannot write to unrelated tenant", async () => {
   await role("north", "admin");

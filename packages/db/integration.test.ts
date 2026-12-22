@@ -442,6 +442,10 @@ test("LSAC20 C29 - reconcile before validating FK", async () => {
     await legacy`insert into auth."user"(id,email,name) values ('old','c@example.org','C')`;
     expect(migrate(target.href)).toEqual([0, "migration ok", ""]);
     expect(await legacy`select * from forge.memberships`).toHaveLength(3);
+    await rejects(
+      legacy`insert into forge.memberships select id,'unknown','reader' from forge.organizations`,
+      "23503",
+    );
   } finally {
     await legacy.close();
     await db`drop database ${db(copy)}`;
