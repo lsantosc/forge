@@ -17,6 +17,13 @@ export type Capability = z.infer<typeof capabilities>[number];
 export type AgentEvent =
   | { type: "text_delta"; text: string }
   | { type: "approval_requested"; requestId: string; action: string }
+  | { type: "tool_started"; itemId: string; tool: string }
+  | {
+      type: "tool_completed";
+      itemId: string;
+      tool: string;
+      status: "completed" | "failed" | "declined";
+    }
   | { type: "completed" }
   | { type: "failed"; code: string }
   | { type: "cancelled" };
