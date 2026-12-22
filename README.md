@@ -37,6 +37,41 @@ O job `CI / workspace` executa a sequência acima em Ubuntu 24.04 ao abrir,
 reabrir ou atualizar um PR. A primeira falha interrompe o job. No PR, liste
 os commits por finalidade e registre os comandos e resultados sem credenciais.
 
+## Adapters do runner
+
+Em testes de `apps/runner`, registre o fake local e peça somente os recursos
+necessários. O registry compara IDs exatos e rejeita requisitos ausentes com
+`unsupported_capability` antes de abrir uma sessão.
+
+```ts
+import { AgentRegistry } from "./registry.js";
+import { FakeAgentAdapter } from "./testing/fake.js";
+
+const registry = new AgentRegistry();
+registry.register(new FakeAgentAdapter());
+const adapter = registry.resolve("fake", ["approval"]);
+const session = await adapter.open();
+try {
+  for await (const event of session.prompt("approval")) {
+    if (event.type === "approval_requested") {
+      await session.respond!(event.requestId, "decline");
+    }
+    console.log(event.type);
+  }
+} finally {
+  await session.dispose();
+}
+```
+
+O fake em memória produz dois fragmentos e `completed` por padrão.
+`failure` produz um fragmento e `failed`. `approval` aguarda `accept` ou
+`decline` antes de continuar. Apenas a aceitação registra a ação simulada.
+O turno começa na primeira leitura do stream. Outro turno simultâneo na
+mesma sessão falha com `session_busy`. Com `interrupt`, a interrupção
+termina o stream com `cancelled`. Com `resume`, use
+`adapter.resume!(session.id)` após dispose na mesma instância para recuperar
+o histórico concluído. O build verifica os tipos dos testes sem distribuir o
+fake. Nenhuma dessas capacidades atesta suporte real do Codex.
 ## Banco do Forge
 
 O pacote `@forge/db` define o esquema `forge` no PostgreSQL 17. O Drizzle
