@@ -155,6 +155,7 @@ function action(
     p.cwd === cwd &&
     (!p.kind || p.kind === "command") &&
     !p.networkApprovalContext &&
+    (item.command === undefined || item.command === p.command) &&
     safe(p.command)
   ) {
     return p.command;
@@ -183,6 +184,7 @@ function action(
 class Turn {
   id?: string;
   early: Array<[string, Fields, Id?]> = [];
+  completedItems = new Set<string>();
   items = new Map<string, Fields>();
   requests = new Map<string, { id: Id; itemId: string }>();
   settled = Promise.withResolvers<void>();
@@ -305,13 +307,15 @@ class CodexSession implements AgentSession {
         const item = object(p.item),
           tool = identifier(item.type),
           itemId = identifier(item.id);
-        if (!tools.has(tool)) return;
+        if (!tools.has(tool) || t.completedItems.has(itemId)) return;
         if (method === "item/started") {
+          if (t.items.has(itemId)) return;
           t.items.set(itemId, item);
           t.emit({ type: "tool_started", itemId, tool });
         } else {
           for (const [key, pending] of t.requests)
             if (pending.itemId === itemId) t.requests.delete(key);
+          t.completedItems.add(itemId);
           t.items.delete(itemId);
           if (
             (tool === "commandExecution" || tool === "fileChange") &&
