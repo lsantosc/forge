@@ -16,7 +16,9 @@ const allowedCodes = new Set([
 function redactor(secrets: readonly string[]) {
   const known = secrets.filter(Boolean).sort((a, b) => b.length - a.length);
   return (value: string) => {
-    let text = value
+    let text = value;
+    for (const secret of known) text = text.replaceAll(secret, "[REDACTED]");
+    return text
       .replace(
         /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
         "[REDACTED]",
@@ -24,12 +26,11 @@ function redactor(secrets: readonly string[]) {
       .replace(/(\w+:\/\/)[^/\s@]+@/g, "$1[REDACTED]@")
       .replace(/\bBearer\s+[^\s,;"']+/gi, "Bearer [REDACTED]")
       .replace(
-        /((?:password|token|secret|api[_-]?key)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi,
+        /((?:password|token|secret|api[_-]?key)["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s,;&}]+)/gi,
         "$1[REDACTED]",
       )
+      .replace(/(^|[\s"'=(])(?:~?\/(?!\/)|[A-Za-z]:[\\/]|\\\\)[^\s"'<>]*/g, "$1[REDACTED]")
       .replace(/(?:github_pat_|gh[pousr]_|sk-|xox[baprs]-|glpat-)[\w-]+/g, "[REDACTED]");
-    for (const secret of known) text = text.replaceAll(secret, "[REDACTED]");
-    return text;
   };
 }
 function validateIdentity(value: string, clean: (v: string) => string) {
@@ -153,19 +154,22 @@ export function resumeRecorded(
   options: Options,
   id: string,
   secrets: readonly string[],
+  position: bigint,
 ) {
-  return connect(db, registry, options, secrets, id);
+  if (typeof position !== "bigint") throw new AgentError("invalid_sequence");
+  return connect(db, registry, options, secrets, { id, position });
 }
 async function connect(
   db: HistoryDB,
   registry: AgentRegistry,
   { organizationId, stepId, ...metadata }: Options,
   secrets: readonly string[],
-  id?: string,
+  attempt?: { id: string; position: bigint },
 ) {
+  const id = attempt?.id;
   const previous =
     id !== undefined
-      ? await storage(() => sessionState(db, { organizationId, sessionId: id }))
+      ? await storage(() => sessionState(db, { organizationId, sessionId: id }, attempt?.position))
       : undefined;
   if (
     previous &&

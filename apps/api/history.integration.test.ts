@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { CodexAdapter } from "../runner/codex";
 import { SQL } from "bun";
 import { drizzle } from "drizzle-orm/bun-sql";
-import { historyResponse } from "@forge/contracts";
+import { z } from "zod";
+import { historyPage, slug, uuid, historyResponse } from "@forge/contracts";
 import { appendEvents, sessionState, readHistory } from "@forge/db/history";
 import { AgentRegistry } from "../runner/registry";
 import { openRecorded, resumeRecorded } from "../runner/history";
@@ -13,7 +14,7 @@ import { openapi } from "./openapi";
 const url = process.env.TEST_DATABASE_URL ?? "";
 if (
   !/^forge_test_[a-f0-9]{32}$/.test(process.env.FORGE_TEST_DB ?? "") ||
-  new URL(url).pathname !== "/" + process.env.FORGE_TEST_DB
+  new URL(url).pathname !== `/${process.env.FORGE_TEST_DB}`
 )
   throw Error("Use bun run test:db");
 const sql = new SQL(url),
@@ -40,8 +41,13 @@ const options = () => ({
   agentVersion: "2",
   workspaceRef: "work-1",
 });
-const fixture = (events: unknown[] = [], client = db, secrets: string[] = []) => {
-  const calls = { prompts: 0, resumes: 0, disposed: 0 },
+const fixture = (
+  events: unknown[] = [],
+  client = db,
+  secrets: string[] = [],
+  capabilities: "resume"[] = ["resume"],
+) => {
+  const calls = { prompts: 0, consumed: 0, resumes: 0, disposed: 0 },
     registry = new AgentRegistry();
   let mismatch = false;
   function session(id: string) {
@@ -50,6 +56,7 @@ const fixture = (events: unknown[] = [], client = db, secrets: string[] = []) =>
       async *prompt() {
         calls.prompts++;
         for (const e of events) {
+          calls.consumed++;
           if (e instanceof Error) throw e;
           yield e as never;
         }
@@ -61,7 +68,7 @@ const fixture = (events: unknown[] = [], client = db, secrets: string[] = []) =>
   }
   registry.register({
     id: "fake",
-    capabilities: ["resume"],
+    capabilities,
     open: async () => session(crypto.randomUUID()),
     resume: async (id) => {
       calls.resumes++;
@@ -72,16 +79,27 @@ const fixture = (events: unknown[] = [], client = db, secrets: string[] = []) =>
     calls,
     registry,
     open: () => openRecorded(client, registry, options(), secrets),
-    resume: (id: string, changes = {}) =>
-      resumeRecorded(client, registry, { ...options(), ...changes }, id, secrets),
+    resume: async (id: string, changes = {}, position?: bigint) =>
+      resumeRecorded(
+        client,
+        registry,
+        { ...options(), ...changes },
+        id,
+        secrets,
+        position ?? (await sessionState(client, scope(id))).next,
+      ),
     mismatch: () => {
       mismatch = true;
     },
   };
 };
 const scope = (sessionId: string) => ({ organizationId, sessionId });
-const read = (id: string) => readHistory(db, scope(id), { limit: 100 });
-const items = async (id: string) => (await read(id))!.items;
+async function read(id: string) {
+  const result = await readHistory(db, scope(id), { limit: 100 });
+  if (!result) throw Error("Missing history");
+  return result;
+}
+const items = async (id: string) => (await read(id)).items;
 const run = async (s: Awaited<ReturnType<typeof openRecorded>>, text = "hello") => {
   for await (const _ of s.prompt(text)) {
   }
@@ -90,19 +108,18 @@ const delta = (text: string) => ({ type: "text_delta", text });
 const event = { type: "unknown", data: null } as const;
 const write = (id: string, n: bigint) => appendEvents(db, scope(id), n, [event]);
 async function login() {
-  const res = await fetch(base + "/api/auth/sign-in/email", {
+  const res = await fetch(`${base}/api/auth/sign-in/email`, {
     method: "POST",
     headers: { origin, "content-type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
   expect(res.status).toBe(200);
-  return res.headers.get("set-cookie")!.split(";")[0];
+  return res.headers.get("set-cookie")?.split(";")[0] ?? "";
 }
 async function get(id: string, query = "", status = 200, tenant = "history", auth = cookie) {
-  const res = await fetch(
-    base + "/api/organizations/" + tenant + "/sessions/" + id + "/history" + query,
-    { headers: { cookie: auth } },
-  );
+  const res = await fetch(`${base}/api/organizations/${tenant}/sessions/${id}/history${query}`, {
+    headers: { cookie: auth },
+  });
   expect(res.status).toBe(status);
   const body = await res.json();
   if (status !== 200)
@@ -132,7 +149,7 @@ beforeAll(async () => {
     await sql`insert into forge.runs(organization_id,project_id,task_id,repository_id) values(${organizationId},${p},${t},${r}) returning id`;
   [{ id: stepId }] =
     await sql`insert into forge.steps(organization_id,run_id,position) values(${organizationId},${run},0) returning id`;
-  const result = Bun.spawnSync([process.execPath, import.meta.dir + "/dist/provision.js"], {
+  const result = Bun.spawnSync([process.execPath, `${import.meta.dir}/dist/provision.js`], {
     env,
     stdin: Buffer.from(
       JSON.stringify({ email, password, name: "User", organizationSlug: "history", role: "admin" }),
@@ -179,29 +196,30 @@ test("LSAC31 C1 - fresh connection", async () => {
   }
 });
 test("LSAC31 C2 - immutable opening", async () => {
-  const f = fixture([{ type: "completed" }]),
+  const f = fixture([{ type: "completed" }], db, [], []),
     a = await f.open();
   await run(a);
   await a.dispose();
   const fresh = fixture();
   await fresh.resume(a.id, { agentVersion: "3" });
   const h = await read(a.id);
-  expect(h!.session.context!.agentVersion).toBe("2");
-  expect(h!.items[2]).toMatchObject({
+  expect(h.session.context).toMatchObject({ agentVersion: "2", capabilities: [] });
+  expect(h.items).toHaveLength(3);
+  expect(h.items[2]).toMatchObject({
     type: "resumed",
     sequence: "2",
     data: { context: { agentVersion: "3", capabilities: ["resume"] } },
   });
 });
 test("LSAC31 C2 - restore Codex after registry restart", async () => {
-  const root = realpathSync(mkdtempSync(tmpdir() + "/forge31-"));
-  const home = mkdtempSync(root + "/profile-"),
-    cwd = mkdtempSync(root + "/work-");
+  const root = realpathSync(mkdtempSync(`${tmpdir()}/forge31-`));
+  const home = mkdtempSync(`${root}/profile-`),
+    cwd = mkdtempSync(`${root}/work-`);
   const registry = () => {
     const r = new AgentRegistry();
     const adapter = new CodexAdapter(
       { home, cwd },
-      [process.execPath, import.meta.dir + "/../runner/testing/server.ts"],
+      [process.execPath, `${import.meta.dir}/../runner/testing/server.ts`],
       3000,
     );
     Object.defineProperty(adapter, "capabilities", { value: ["resume"] });
@@ -213,8 +231,8 @@ test("LSAC31 C2 - restore Codex after registry restart", async () => {
     const a = await openRecorded(db, registry(), opts, []);
     await a.dispose();
     const fresh = registry();
-    await expect(fresh.resolve("codex").resume!(a.nativeId)).rejects.toThrow("session_not_found");
-    const b = await resumeRecorded(db, fresh, opts, a.id, []);
+    await expect(fresh.resolve("codex").resume?.(a.nativeId)).rejects.toThrow("session_not_found");
+    const b = await resumeRecorded(db, fresh, opts, a.id, [], 0n);
     try {
       expect(b.nativeId).toBe(a.nativeId);
       await run(b, "text");
@@ -278,7 +296,9 @@ test("LSAC31 C6 - concurrent replay", async () => {
       write(id, 0n),
       appendEvents(drizzle(other), scope(id), 0n, [event]),
     ]);
-    expect(a[0]).toBeString();
+    const [persisted] =
+      await sql`select id from forge.events where session_id=${id} and sequence=0`;
+    expect(a).toEqual([persisted.id]);
     expect(a).toEqual(b);
     expect(await write(id, 0n)).toEqual(a);
     expect(await items(id)).toHaveLength(1);
@@ -296,6 +316,15 @@ test("LSAC31 C7 - divergent content", async () => {
   ).rejects.toThrow("sequence_conflict");
   expect((await items(s.id))[0].data).toEqual({ message: { role: "user", text: "hello" } });
 });
+test("LSAC31 C7 - delta replay", async () => {
+  const s = await fixture([delta("hello"), { type: "completed" }]).open();
+  await run(s);
+  const [line] = await sql`select id from forge.events where session_id=${s.id} and sequence=1`;
+  expect(await appendEvents(db, scope(s.id), 1n, [{ type: "text_delta", data: null }])).toEqual([
+    line.id,
+  ]);
+  expect(await items(s.id)).toHaveLength(3);
+});
 test("LSAC31 C8 - reject gaps", async () => {
   const { id } = await fixture().open();
   await expect(write(id, -1n)).rejects.toThrow("invalid_sequence");
@@ -312,6 +341,18 @@ test("LSAC31 C9 - storage unavailable", async () => {
   await expect(run(s)).rejects.toThrow("history_unavailable");
   expect(f.calls.prompts).toBe(0);
   expect(await items(s.id)).toHaveLength(0);
+});
+test("LSAC31 C9 - fail midstream", async () => {
+  const f = fixture([delta("one"), delta("two"), { type: "completed" }]),
+    s = await f.open();
+  await sql`alter table forge.events add constraint stop_delta check(type<>'text_delta') not valid`;
+  try {
+    await expect(run(s)).rejects.toThrow("history_unavailable");
+    expect(f.calls.consumed).toBe(1);
+    expect((await items(s.id)).map((e) => [e.sequence, e.type])).toEqual([["0", "prompt"]]);
+  } finally {
+    await sql`alter table forge.events drop constraint stop_delta`;
+  }
 });
 test("LSAC31 C10 - consolidate terminal", async () => {
   for (const type of ["completed", "failed", "cancelled"]) {
@@ -395,9 +436,9 @@ test("LSAC31 C14 - scrub before SQL", async () => {
     });
     const f = fixture(
       [
-        delta("public " + secret.slice(0, 12)),
-        delta(secret.slice(12) + " Bearer " + other),
-        { type: "approval_requested", requestId: "r", action: "token=" + other, raw: secret },
+        delta(`public ${secret.slice(0, 12)}`),
+        delta(`${secret.slice(12)} Bearer ${other}`),
+        { type: "approval_requested", requestId: "r", action: `token=${other}`, raw: secret },
         { type: secret },
         Error(secret),
       ],
@@ -414,7 +455,8 @@ test("LSAC31 C14 - scrub before SQL", async () => {
         " https://me:" +
         other +
         "@example.org " +
-        JSON.stringify({ api_key: other, SECRET: other }) +
+        JSON.stringify({ api_key: other, SECRET: other, password: 'a"TAIL' }) +
+        " /Users/alice/private.log /tmp/hidden.txt " +
         " ghp_" +
         other +
         " -----BEGIN PRIVATE KEY-----" +
@@ -427,7 +469,7 @@ test("LSAC31 C14 - scrub before SQL", async () => {
     const artifact = JSON.stringify(response);
     expect(artifact).toContain("public [REDACTED]");
     expect(artifact).toContain("hello [REDACTED]");
-    for (const value of [secret, other])
+    for (const value of [secret, other, "TAIL", "private.log", "hidden.txt"])
       expect(
         JSON.stringify([stored, queries, logs, artifact], (_, v) =>
           typeof v === "bigint" ? String(v) : v,
@@ -442,7 +484,7 @@ test("LSAC31 C15 - all members", async () => {
   for (const role of ["admin", "operator", "reader"]) {
     await sql`update forge.memberships set role=${role} where organization_id=${organizationId}`;
     expect(await get(s.id)).toEqual({
-      session: { id: s.id, context: (await read(s.id))!.session.context },
+      session: { id: s.id, context: (await read(s.id)).session.context },
       items: [],
       nextCursor: null,
     });
@@ -484,9 +526,25 @@ test("LSAC31 C18 - safe error", async () => {
   }
 });
 test("LSAC31 C19 - schema", async () => {
-  const spec = await Bun.file(import.meta.dir + "/openapi.json").json();
+  const spec = await Bun.file(`${import.meta.dir}/openapi.json`).json();
   expect(spec).toEqual(JSON.parse(JSON.stringify(openapi)));
   const op = spec.paths["/api/organizations/{slug}/sessions/{sessionId}/history"].get;
+  expect(spec.openapi).toBe("3.1.0");
+  const schema = (value: z.ZodType) =>
+    JSON.parse(JSON.stringify(z.toJSONSchema(value, { io: "input", target: "draft-2020-12" })));
+  expect(op.parameters.map((p: { schema: object }) => p.schema)).toEqual(
+    [slug, uuid, historyPage.shape.limit, historyPage.shape.after].map(schema),
+  );
+  expect(op.responses[200].content["application/json"].schema).toEqual(schema(historyResponse));
+  for (const [status, code] of [
+    [400, "invalid_input"],
+    [401, "unauthenticated"],
+    [404, "not_found"],
+    [500, "internal_error"],
+  ] as const)
+    expect(op.responses[status].content["application/json"].schema).toEqual(
+      schema(z.strictObject({ code: z.enum([code]) })),
+    );
   expect(Object.keys(op.responses)).toEqual(["200", "400", "401", "404", "500"]);
   expect(op.parameters.map((p: { name: string }) => p.name)).toEqual([
     "slug",
@@ -555,7 +613,7 @@ test("LSAC31 C23 - query rejection", async () => {
     "after=0&after=0",
     "bad=1",
   ])
-    await get(id, "?" + q, 400);
+    await get(id, `?${q}`, 400);
   await get("bad", "", 400);
 });
 test("LSAC31 C24 - atomic recovery", async () => {
@@ -576,9 +634,11 @@ test("LSAC31 C24 - atomic recovery", async () => {
 });
 test("LSAC31 C25 - confirmation replay", async () => {
   const { f, id } = await interrupted();
-  await f.resume(id);
-  const tail = (await items(id)).slice(3).map(({ type, data }) => ({ type, data }));
-  await appendEvents(db, scope(id), 3n, tail);
+  const position = (await sessionState(db, scope(id))).next;
+  await (await f.resume(id, {}, position)).dispose();
+  const confirmed = await items(id);
+  await (await f.resume(id, {}, position)).dispose();
+  expect(await items(id)).toEqual(confirmed);
   expect((await items(id)).map((e) => e.type)).toEqual([
     "prompt",
     "text_delta",
@@ -587,4 +647,14 @@ test("LSAC31 C25 - confirmation replay", async () => {
     "resumed",
   ]);
   expect(f.calls.prompts).toBe(1);
+  await (await f.resume(id)).dispose();
+  expect((await items(id)).map((e) => e.type)).toEqual([
+    "prompt",
+    "text_delta",
+    "text_delta",
+    "failed",
+    "resumed",
+    "resumed",
+  ]);
+  await expect(f.resume(id, {}, position)).rejects.toThrow("sequence_conflict");
 });

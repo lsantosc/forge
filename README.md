@@ -384,7 +384,7 @@ anterior com contexto nulo. Para reverter a aplicação, pare os novos produtore
 preserve as colunas. A leitura não inicia processos Codex.
 
 No runner use `openRecorded(db, registry, options, secrets)` ou
-`resumeRecorded(db, registry, options, sessionId, secrets)` de
+`resumeRecorded(db, registry, options, sessionId, secrets, position)` de
 `apps/runner/history.ts`. Passe a conexão Drizzle, o registry exclusivo do
 perfil e workspace autorizados e os valores secretos conhecidos pelo processo.
 O chamador confiável fornece `organizationId`, `stepId`, `adapterId`,
@@ -392,6 +392,12 @@ O chamador confiável fornece `organizationId`, `stepId`, `adapterId`,
 tokens ou IDs fornecidos por usuários como contexto. Preserve o mesmo vínculo
 entre referência, workspace e perfil ao recriar o registry. Somente o
 responsável exclusivo pela etapa pode retomar após interrupção.
+
+Antes da tentativa, obtenha a posição com
+`(await sessionState(db, { organizationId, sessionId })).next` do pacote
+`@forge/db/history`. Guarde esse bigint com a tentativa. Em caso de resposta
+perdida, repita a confirmação com a posição original. Consulte outra posição
+apenas para uma nova retomada.
 
 Use o UUID Forge retornado em `id` para a retomada. Consuma o stream de
 `prompt(text)` até o terminal e chame `dispose()` em finally. O stream ao vivo

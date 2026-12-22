@@ -4,7 +4,7 @@ import {
   type HistoryEvent,
   type SessionContext,
 } from "@forge/contracts";
-import { and, eq, desc, gt, sql } from "drizzle-orm";
+import { and, eq, desc, gt, lt, sql } from "drizzle-orm";
 import type { BunSQLDatabase } from "drizzle-orm/bun-sql";
 import { sessions, events } from "./schema.js";
 export type HistoryDB = BunSQLDatabase;
@@ -31,20 +31,24 @@ export async function createSession(
     .returning({ id: sessions.id });
   return row.id;
 }
-export async function sessionState(db: HistoryDB, s: Scope) {
+export async function sessionState(db: HistoryDB, s: Scope, before?: bigint) {
+  if (before !== undefined && (before < 0n || before > 9223372036854775807n))
+    throw Error("invalid_sequence");
   const [row] = await db.select().from(sessions).where(sessionWhere(s));
   if (!row?.native_id) throw Error("session_not_found");
   const [last] = await db
     .select({ sequence: events.sequence, type: events.type })
     .from(events)
-    .where(eventWhere(s))
+    .where(and(eventWhere(s), before === undefined ? undefined : lt(events.sequence, before)))
     .orderBy(desc(events.sequence))
     .limit(1);
+  const next = last ? last.sequence + 1n : 0n;
+  if (before !== undefined && next !== before) throw Error("invalid_sequence");
   return {
     nativeId: row.native_id,
     stepId: row.step_id,
     context: sessionContext.parse(row.context),
-    next: last ? last.sequence + 1n : 0n,
+    next,
     interrupted: !!last && !["completed", "cancelled", "failed", "resumed"].includes(last.type),
   };
 }
@@ -66,6 +70,9 @@ export async function appendEvents(db: HistoryDB, s: Scope, start: bigint, batch
     const next = last ? last.sequence + 1n : 0n;
     if (start < 0n || start > next || start + BigInt(batch.length) > 9223372036854775808n)
       throw Error("invalid_sequence");
+    // A retry can reattach only to the latest confirmed resumption.
+    if (batch.at(-1)?.type === "resumed" && next > start + BigInt(batch.length))
+      throw Error("sequence_conflict");
     const ids: string[] = [];
     for (const [index, entry] of batch.entries()) {
       const sequence = start + BigInt(index);
