@@ -250,6 +250,6 @@ await enviar("POST", path + "/tasks", { key: "L-1", title: "Revisar checkout" })
   repo e vincule-o. Para desvincular o padrão, primeiro troque a seleção
   ou envie `{ "defaultRepositoryId": null }`. Runs bloqueiam a exclusão
   da tarefa e do vínculo. Um projeto novo começa sem padrão.
-- Corpos JSON de até 1 MiB. Use HTTPS canônico sem credenciais, query,
+- Envie o corpo em JSON. Use HTTPS canônico sem credenciais, query,
   fragmento, barra final ou sufixo .git, com host minúsculo. Dados inválidos
   retornam 400 `invalid_input`. Não envie segredos nos cadastros.

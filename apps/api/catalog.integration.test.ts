@@ -142,11 +142,12 @@ test("LSAC21 C1 - invalid sessions", async () => {
     ).status,
   ).toBe(200);
   for (const value of ["", expired, revoked])
-    await request("POST", projects, 401, slug, { cookie: value });
+    for (const [method, path, data] of routes())
+      await request(method, path, 401, data, { cookie: value });
 });
 test("LSAC21 C2 - unknown or unrelated tenant", async () => {
   for (const name of ["west", "unknown"])
-    await request("POST", projects, 404, { slug: "denied" }, {}, name);
+    for (const [method, path, data] of routes()) await request(method, path, 404, data, {}, name);
   expect(await db`select id from forge.projects where slug='denied'`).toHaveLength(0);
 });
 test("LSAC21 C3 - parent and tenant boundaries", async () => {
@@ -160,11 +161,11 @@ test("LSAC21 C3 - parent and tenant boundaries", async () => {
 const reads = () => [projects, p, repos, r, p + repos, conf, tasks, t];
 const adminWrites = () =>
   [
-    ["POST", projects, slug],
-    ["PATCH", p, slug],
+    ["POST", projects, { slug: "denied" }],
+    ["PATCH", p, { slug: "changed" }],
     ["DELETE", p],
-    ["POST", repos, repo],
-    ["PATCH", r, repo],
+    ["POST", repos, { canonicalUrl: "https://git.org/denied" }],
+    ["PATCH", r, { canonicalUrl: "https://git.org/changed" }],
     ["DELETE", r],
     ["PUT", v],
     ["DELETE", v],
@@ -173,9 +174,14 @@ const adminWrites = () =>
   ] as const;
 const taskWrites = () =>
   [
-    ["POST", tasks, task],
-    ["PATCH", t, task],
+    ["POST", tasks, { key: "denied" }],
+    ["PATCH", t, { key: "changed" }],
   ] as const;
+const routes = () => [
+  ...reads().map((path) => ["GET", path, undefined] as const),
+  ...adminWrites(),
+  ...taskWrites(),
+];
 test("LSAC21 C4 - all reads by role", async () => {
   for (const name of ["admin", "operator", "reader"]) {
     await role(name);
@@ -185,6 +191,9 @@ test("LSAC21 C4 - all reads by role", async () => {
   await role("admin");
 });
 test("LSAC21 C5 - matrix on same cookie", async () => {
+  await put(`${p + repos}/${y}`);
+  const snapshot = async () => Promise.all([projects, repos, tasks, p + repos, conf].map(get));
+  const before = await snapshot();
   for (const name of ["reader", "operator"]) {
     await role(name);
     for (const [method, path, data] of [
@@ -192,9 +201,13 @@ test("LSAC21 C5 - matrix on same cookie", async () => {
       ...(name === "reader" ? taskWrites() : []),
     ])
       await request(method, path, 403, data, { role: "admin" });
+    await request("PUT", conf, 403, { defaultRepositoryId: y });
+    await request("DELETE", `${p + repos}/${y}`, 403);
+    expect(await snapshot()).toEqual(before);
   }
   await role("admin");
   expect((await get(t)).key).toBe(task.key);
+  await remove(`${p + repos}/${y}`);
 });
 test("LSAC21 C6 - untrusted origin", async () => {
   for (const [method, path, data] of [...adminWrites(), ...taskWrites()])
@@ -202,7 +215,14 @@ test("LSAC21 C6 - untrusted origin", async () => {
 });
 test("LSAC21 C7 - strict inputs", async () => {
   await request("GET", `${projects}/oops`, 400);
-  await request("POST", tasks, 400, { key: "oversize", description: "a".repeat(1024 * 1024) });
+  await request("GET", projects, 400, undefined, {}, "INVALID");
+  await request("GET", projects, 401, undefined, { cookie: "" }, "INVALID");
+  const large = { key: "large", description: "a".repeat(1024 * 1024) };
+  await request("POST", tasks, 401, large, { cookie: "" });
+  await request("POST", tasks, 403, large, { origin: "https://evil.example" });
+  const created = await post(tasks, large);
+  expect(created.description === large.description).toBe(true);
+  await remove(`${tasks}/${created.id}`);
   for (const data of [{}, { slug: "A_B" }, { ...slug, organizationId: other }])
     await request("PATCH", p, 400, data);
   for (const canonicalUrl of [
@@ -254,6 +274,8 @@ test("LSAC21 C9 - competing inserts and rename", async () => {
     expect(results.map((a) => a.status).sort()).toEqual([201, 409]);
     expect(await results.find((a) => a.status === 409)?.json()).toEqual({ code: "duplicate" });
   }
+  await checkConflict("PATCH", r, "duplicate", { canonicalUrl: "https://git.example/Y" });
+  expect(await get(r)).toEqual({ id: x, ...repo });
   await checkConflict("PATCH", q, "duplicate", slug);
   expect((await get(q)).slug).toBe("second");
 });
@@ -385,6 +407,13 @@ test("LSAC21 C22 - optional text", async () => {
 });
 test("LSAC21 C23 - partial edit", async () => {
   const a = await post(tasks, { key: "original", title: "Title", description: "Body" });
+  expect(a).toEqual({
+    id: expect.any(String),
+    projectId: p.split("/")[2],
+    key: "original",
+    title: "Title",
+    description: "Body",
+  });
   const path = `${tasks}/${a.id}`;
   await patch(path, { key: "edited", title: null });
   expect(await get(path)).toEqual({ ...a, key: "edited", title: null });
@@ -426,10 +455,12 @@ test("LSAC21 C26 - repeat concurrent POST after restart and edits", async () => 
   for (const [i, [path, data]] of examples.entries())
     expect(await post(path, data, "retry")).toEqual(originals[i]);
   await role("reader");
-  await request("POST", projects, 403, { slug: "retry" }, { "Idempotency-Key": "retry" });
+  for (const [path, data] of examples)
+    await request("POST", path, 403, data, { "Idempotency-Key": "retry" });
   await role("admin");
   const [member] = await db`delete from forge.memberships where organization_id=${org} returning *`;
-  await request("POST", projects, 404, { slug: "retry" }, { "Idempotency-Key": "retry" });
+  for (const [path, data] of examples)
+    await request("POST", path, 404, data, { "Idempotency-Key": "retry" });
   await db`insert into forge.memberships ${db(member)}`;
 });
 test("LSAC21 C27 - key scope and conflict", async () => {
@@ -464,10 +495,11 @@ test("LSAC21 C27 - key scope and conflict", async () => {
 test("LSAC21 C28 - expiration", async () => {
   const data = { slug: "expiry" },
     headers = { "Idempotency-Key": "expiry" };
+  const [{ start }] = await db`select clock_timestamp()::text as start`;
   const a = await post(projects, data, "expiry");
-  const [{ ttl }] =
-    await db`select extract(epoch from expires_at-clock_timestamp())::int ttl from forge.idempotency_keys where key='expiry'`;
-  expect(ttl).toBeCloseTo(86400, -1);
+  const [receipt] =
+    await db`select expires_at between ${start}::timestamptz + interval '24 hours' and clock_timestamp()+interval '24 hours' as exact from forge.idempotency_keys where key='expiry'`;
+  expect(receipt.exact).toBe(true);
   await db`update forge.idempotency_keys set expires_at=clock_timestamp()+interval '1 second' where key='expiry'`;
   expect(await post(projects, data, "expiry")).toEqual(a);
   await db`update forge.idempotency_keys set expires_at=clock_timestamp() where key='expiry'`;
@@ -498,9 +530,24 @@ test("LSAC21 C30 - UUID cursor", async () => {
   expect(last.items).toHaveLength(1);
   expect(last.nextCursor).toBeNull();
   expect([...first.items, ...last.items].map((row) => row.id)).toEqual(ids.sort());
-  for (const path of [projects, repos, tasks, q + repos]) {
+  const collections = [
+    [projects, await db`select id from forge.projects where organization_id=${org} order by id`],
+    [repos, await db`select id from forge.repositories where organization_id=${org} order by id`],
+    [
+      tasks,
+      await db`select id from forge.tasks where organization_id=${org} and project_id=${p.split("/")[2]} order by id`,
+    ],
+    [
+      q + repos,
+      await db`select repository_id as id from forge.project_repositories where organization_id=${org} and project_id=${q.split("/")[2]} order by repository_id`,
+    ],
+  ] as const;
+  for (const [path, expected] of collections) {
     const all = (await get(`${path}?limit=100`)).items;
     expect(all.length).toBeGreaterThan(1);
+    expect(all.map((item: { id: string }) => item.id)).toEqual(
+      expected.map((item: { id: string }) => item.id),
+    );
     let after = null;
     for (const item of all) {
       const page = await get(`${path}?limit=1${after ? `&after=${after}` : ""}`);
@@ -527,7 +574,7 @@ test("LSAC21 C33 - OpenAPI matches HTTP catalog", async () => {
   expect(spec).toEqual(JSON.parse(JSON.stringify(openapi)));
   expect(spec.openapi).toBe("3.1.0");
   expect(spec.components.securitySchemes.session.in).toBe("cookie");
-  const expected = [...reads().map((path) => ["GET", path]), ...adminWrites(), ...taskWrites()];
+  const expected = routes();
   expect(Object.values(spec.paths).flatMap((value) => Object.keys(value as object))).toHaveLength(
     expected.length,
   );
@@ -560,6 +607,60 @@ test("LSAC21 C33 - OpenAPI matches HTTP catalog", async () => {
       expect(op.responses[status].content["application/json"].schema).toBeDefined();
     else expect(op.responses[204]).toBeDefined();
     if (body) expect(op.requestBody.content["application/json"].schema).toBeDefined();
+    const fields =
+      path === conf
+        ? ["defaultRepositoryId"]
+        : path.includes("/tasks")
+          ? ["id", "projectId", "key", "title", "description"]
+          : path.includes("/repositories")
+            ? ["id", "canonicalUrl"]
+            : ["id", "slug"];
+    if (body) {
+      const input = op.requestBody.content["application/json"].schema;
+      expect(Object.keys(input.properties).sort()).toEqual(
+        fields.filter((name) => !["id", "projectId"].includes(name)).sort(),
+      );
+      expect(input.additionalProperties).toBe(false);
+      const required = path.includes("/tasks")
+        ? method === "POST"
+          ? ["key"]
+          : []
+        : Object.keys(input.properties);
+      expect(input.required ?? []).toEqual(required);
+      if (method === "PATCH" && path.includes("/tasks")) expect(input.minProperties).toBe(1);
+    }
+    if (status !== 204) {
+      const output = op.responses[status].content["application/json"].schema;
+      const collection = method === "GET" && [projects, repos, tasks, p + repos].includes(path);
+      if (collection) expect(output.required.sort()).toEqual(["items", "nextCursor"]);
+      const item = collection ? output.properties.items.items : output;
+      expect(item.required.sort()).toEqual(fields.sort());
+      expect(Object.keys(item.properties).sort()).toEqual(fields);
+    }
+    for (const [status, code] of Object.entries({
+      400: "invalid_input",
+      401: "unauthenticated",
+      404: "not_found",
+      500: "internal_error",
+      ...(method !== "GET" && { 403: "forbidden" }),
+    })) {
+      const schema = op.responses[status].content["application/json"].schema;
+      expect(schema.required).toEqual(["code"]);
+      expect(schema.properties.code.enum).toEqual([code]);
+    }
+    if (["POST", "PATCH", "DELETE"].includes(method)) {
+      const conflict =
+        method === "POST"
+          ? ["duplicate", "idempotency_conflict"]
+          : method === "DELETE"
+            ? ["in_use"]
+            : path === r
+              ? ["duplicate", "in_use"]
+              : ["duplicate"];
+      expect(op.responses[409].content["application/json"].schema.properties.code.enum).toEqual(
+        conflict,
+      );
+    }
     const names = op.parameters.map((v: { name: string }) => v.name);
     if (method === "POST") expect(names).toContain("Idempotency-Key");
     if (method === "GET" && [projects, repos, tasks, p + repos].includes(path))
@@ -576,6 +677,12 @@ test("LSAC21 C34 - no credentials in output", async () => {
     });
   try {
     await get(p);
+    await db`alter table forge.idempotency_keys add constraint log_failure check(false) not valid`;
+    try {
+      await request("POST", projects, 500, { slug: "log-failure" }, { "Idempotency-Key": "logs" });
+    } finally {
+      await db`alter table forge.idempotency_keys drop constraint log_failure`;
+    }
     await request("POST", repos, 400, { canonicalUrl: `https://a:${secret}@git.org/r` });
     await checkConflict("POST", projects, "duplicate", { slug: "expiry" });
   } finally {
@@ -589,6 +696,7 @@ test("LSAC21 C34 - no credentials in output", async () => {
     env.BETTER_AUTH_SECRET,
     url,
     credentials.password,
+    ...[decodeURIComponent(new URL(url).password)].filter(Boolean),
   ])
     expect(logs.join("")).not.toContain(value);
 });

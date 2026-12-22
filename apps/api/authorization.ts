@@ -1,3 +1,4 @@
+import { slug as organizationSlug } from "@forge/contracts";
 import { memberships, organizations, projects } from "@forge/db";
 import { fromNodeHeaders } from "better-auth/node";
 import { and, eq } from "drizzle-orm";
@@ -44,18 +45,23 @@ export function authorization(
   db: BunSQLDatabase,
   origin: string,
 ) {
-  return async (
+  return async <T = undefined>(
     req: IncomingMessage,
     slug: string,
     action: string | undefined,
     handle: (
       scope: ReturnType<typeof projectScope> & { tx: BunSQLDatabase; userId: string },
+      payload: T | undefined,
     ) => Promise<unknown>,
+    readPayload?: () => Promise<T>,
   ) => {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
     if (!session) return denied(401, "unauthenticated");
     if (req.method === "GET" ? action !== "read" : req.headers.origin !== origin)
       return denied(403, "forbidden");
+    if (!organizationSlug.safeParse(slug).success) return denied(400, "invalid_input");
+    // Never hold the transaction or membership lock while a client uploads.
+    const payload = await readPayload?.();
     return db.transaction(async (tx) => {
       const [member] = await tx
         .select({ organizationId: memberships.organization_id, role: memberships.role })
@@ -65,11 +71,14 @@ export function authorization(
         .for("share");
       if (!member) return missing();
       if (!action || !grants.get(member.role)?.includes(action)) return denied(403, "forbidden");
-      const body = await handle({
-        ...projectScope(tx, member.organizationId, action),
-        tx,
-        userId: session.user.id,
-      });
+      const body = await handle(
+        {
+          ...projectScope(tx, member.organizationId, action),
+          tx,
+          userId: session.user.id,
+        },
+        payload,
+      );
       return body === undefined ? missing() : { status: 200, body };
     });
   };

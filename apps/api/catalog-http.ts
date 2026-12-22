@@ -1,3 +1,4 @@
+import { buffer } from "node:stream/consumers";
 import {
   actionFor,
   catalog,
@@ -7,7 +8,6 @@ import {
   idempotencyKey,
   page,
   uuid,
-  slug,
   type Operation,
 } from "@forge/contracts";
 import type { INestApplication } from "@nestjs/common";
@@ -19,16 +19,9 @@ import { CatalogError, perform, replay, type Params } from "./catalog.js";
 
 type Request = IncomingMessage & { params: Record<string, string> };
 const invalid = () => new CatalogError(400, "invalid_input");
-async function read(req: IncomingMessage) {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > 1024 * 1024) throw invalid();
-    chunks.push(chunk);
-  }
+function decode(raw: Buffer | undefined) {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    return new TextDecoder("utf-8", { fatal: true }).decode(raw);
   } catch {
     throw invalid();
   }
@@ -89,15 +82,19 @@ export function mountCatalog(app: INestApplication, authorize: ReturnType<typeof
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("Content-Type", "application/json");
       try {
-        // Read the bounded body before taking a membership lock.
-        const raw = await read(req);
-        const org = slug.parse(req.params.slug);
-        const result = await authorize(req, org, actionFor(op), async (scope) => {
-          const { params, body, pagination, key } = input(raw, req, op);
-          const create = () => perform(scope, op, params, body, pagination);
-          const concrete = `/api/organizations/${org}${path.replace(":projectId", params.projectId ?? "")}`;
-          return key ? replay(scope, concrete, key, body, create) : create();
-        });
+        const org = req.params.slug;
+        const result = await authorize(
+          req,
+          org,
+          actionFor(op),
+          async (scope, raw) => {
+            const { params, body, pagination, key } = input(decode(raw), req, op);
+            const create = () => perform(scope, op, params, body, pagination);
+            const concrete = `/api/organizations/${org}${path.replace(":projectId", params.projectId ?? "")}`;
+            return key ? replay(scope, concrete, key, body, create) : create();
+          },
+          () => buffer(req),
+        );
         const status =
           result.status === 200 ? (method === "POST" ? 201 : output ? 200 : 204) : result.status;
         res.writeHead(status);
