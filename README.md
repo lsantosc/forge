@@ -156,7 +156,7 @@ da rota a `authorize` e use o contexto entregue ao handler. A API verifica o
 vínculo em cada transação. Reader pode ler, operator também executa e aprova,
 admin também administra. A API retorna 401 sem sessão, 404 para vínculo
 ou recurso ausente no tenant e 403 para ação negada. Somente a suíte
-`bun run test:db` monta as rotas de prova. O CRUD público fica na LSAC-21.
+`bun run test:db` monta as rotas de prova.
 
 ### Reconciliação de vínculos e reversão
 
@@ -186,3 +186,70 @@ versionada com `ALTER TABLE forge.memberships DROP CONSTRAINT memberships_user_i
 Revalide os IDs e reaplique a FK em nova migração ao avançar. Não edite
 o histórico de migrações. Para retorno integral, use o procedimento de
 restauração acima.
+
+### Projetos, repositórios e tarefas
+
+Com PostgreSQL 17, execute `bun install --frozen-lockfile`, `bun run build` e
+`bun run db:migrate` antes de iniciar a API. A migration `0003_catalog`
+preserva IDs e deixa título e descrição das tarefas existentes em null.
+A configuração de sessão e banco continua a mesma. Para reverter a aplicação,
+preserve as colunas e tabelas novas até exportar os dados e completar 24 horas
+desde o último POST com chave.
+
+Consulte o [OpenAPI 3.1](apps/api/openapi.json) para formatos, papéis e erros.
+Após alterar os contratos Zod, rode `bun run build && bun apps/api/dist/openapi.js`
+na raiz e versione o JSON. `bun run test:db` confere o documento contra o
+gerador e exercita a API com PostgreSQL temporário.
+
+Um admin pode executar este exemplo em uma página autenticada da mesma origem.
+Troque `acme` pela organização desejada. Em clientes HTTP externos, envie o
+cookie da sessão e o cabeçalho `Origin` igual a `BETTER_AUTH_URL` nas escritas.
+
+```js
+const base = "/api/organizations/acme"
+async function enviar(method, path, data, key) {
+  const res = await fetch(base + path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(key && { "Idempotency-Key": key }),
+    },
+    body: JSON.stringify(data),
+  })
+  if (res.status === 204) return
+  const body = await res.json()
+  if (!res.ok) throw new Error(body.code)
+  return body
+}
+const chave = crypto.randomUUID()
+const projeto = await enviar("POST", "/projects", { slug: "loja" }, chave)
+const repo = await enviar("POST", "/repositories", {
+  canonicalUrl: "https://git.example.org/acme/loja",
+})
+const path = "/projects/" + projeto.id
+await enviar("PUT", path + "/repositories/" + repo.id)
+await enviar("PUT", path + "/configuration", { defaultRepositoryId: repo.id })
+await enviar("POST", path + "/tasks", { key: "L-1", title: "Revisar checkout" })
+```
+
+- Todos os membros leem. Admin mantém projetos, repos e configuração.
+  Operator também cria e edita tarefas. Só admin exclui. PATCH preserva
+  campos omitidos. Use null para limpar título ou descrição.
+- GET nas coleções devolve `{items,nextCursor}` por UUID crescente.
+  Use `?limit=20` (1 a 100) e passe o cursor como `after` até receber null.
+  A lista reflete o banco em cada requisição.
+- POST aceita `Idempotency-Key` opcional de 1 a 128 caracteres ASCII
+  visíveis sem espaços. Reutilize a chave e o corpo no mesmo caminho
+  com o mesmo usuário para recuperar o 201 original por 24 horas, mesmo
+  após edição. Outro corpo retorna 409 `idempotency_conflict`.
+  Uma chave de negócio repetida em criação independente retorna 409
+  `duplicate`. Registros vencidos são removidos na próxima escrita com
+  chave bem-sucedida. Antes de excluir uma organização, aguarde o vencimento
+  e remova seus registros expirados.
+- Se houver vínculos, trocar a URL retorna 409 `in_use`. Cadastre outro
+  repo e vincule-o. Para desvincular o padrão, primeiro troque a seleção
+  ou envie `{ "defaultRepositoryId": null }`. Runs bloqueiam a exclusão
+  da tarefa e do vínculo. Um projeto novo começa sem padrão.
+- Corpos JSON de até 1 MiB. Use HTTPS canônico sem credenciais, query,
+  fragmento, barra final ou sufixo .git, com host minúsculo. Dados inválidos
+  retornam 400 `invalid_input`. Não envie segredos nos cadastros.
