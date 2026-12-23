@@ -42,3 +42,29 @@ export interface AgentAdapter {
   open(): Promise<AgentSession>;
   resume?(sessionId: string): Promise<AgentSession>;
 }
+
+export const sandboxRequest = z
+  .object({
+    organizationId: z.uuid(),
+    runId: z.uuid(),
+    stepId: z.uuid(),
+    attemptId: z.uuid(),
+    repositoryId: z.uuid(),
+    canonicalUrl: z.string(),
+    baseSha: z.string(),
+    mode: z.enum(["clone", "worktree"]).optional(),
+  })
+  .strict();
+export type SandboxRequest = z.infer<typeof sandboxRequest>;
+declare const sandboxId: unique symbol;
+export type SandboxHandle = { readonly [sandboxId]: true };
+export interface SandboxProvider {
+  provision(
+    request: SandboxRequest,
+  ): Promise<{ handle: SandboxHandle; baseSha: string; branch: string }>;
+  exec(handle: SandboxHandle, argv: readonly string[]): Promise<{ exitCode: number }>;
+  checkpoint(
+    handle: SandboxHandle,
+  ): Promise<{ baseSha: string; headSha: string; branch: string | null; dirty: boolean }>;
+  destroy(handle: SandboxHandle): Promise<void>;
+}

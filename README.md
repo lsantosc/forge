@@ -211,3 +211,61 @@ implementam RBAC, renovação de leases ou validação do fencing na publicaçã
    os dados e validar o destino. Volte à versão anterior da aplicação, troque
    a conexão para a restauração conferida, valide a leitura sentinela e só
    então reabra escritas. Preserve a origem até concluir a conferência.
+
+## Workspace Git local (LSAC-33)
+
+Use `LocalSandboxProvider` em `apps/runner/sandbox.ts` apenas em um host POSIX
+com Git moderno e código confiável. O isolamento é de arquivos e metadados
+Git. Comandos executam com as permissões do runner e podem acessar o host
+e a rede. Não execute comandos de usuários ou agentes sem a contenção da
+LSAC-34. A entrada padrão do runner continua sem provisionar recursos.
+
+Configure uma raiz absoluta canônica em um diretório pai privado existente.
+O provider cria a raiz com modo 0700 se necessário. O operador define a
+lista de URLs HTTPS canônicas exatas sem credenciais e autoriza a execução
+local. O chamador deve validar o vínculo entre organização, run, etapa e
+repo antes de construir o pedido. Use UUIDs e um novo attemptId por tentativa.
+Informe o SHA completo minúsculo de um commit disponível no clone.
+
+Exemplo em um módulo de `apps/runner`, com IDs e base do orquestrador:
+
+```ts
+import { LocalSandboxProvider } from "./sandbox.js";
+
+const provider = new LocalSandboxProvider({
+  root: "/srv/forge/workspaces",
+  trusted: true,
+  origins: ["https://git.example/team/repo"],
+});
+const { handle, branch } = await provider.provision({
+  organizationId, runId, stepId, repositoryId, attemptId, baseSha,
+  canonicalUrl: "https://git.example/team/repo",
+});
+try {
+  const { exitCode } = await provider.exec(handle, ["git", "diff", "--quiet"]);
+  const snapshot = await provider.checkpoint(handle);
+  console.log(branch, exitCode, snapshot.dirty);
+} finally {
+  await provider.destroy(handle);
+}
+```
+
+Por padrão cada tentativa recebe um clone em `work/<attemptId>/checkout`.
+Para um worktree ligado a um clone privado da própria tentativa, combine
+`allowWorktree: true` na configuração com `mode: "worktree"` no pedido.
+A branch inicial é `forge/<stepId>/<attemptId>`. O manifesto v1 em
+`audit/<organizationId>/<attemptId>.json` (0600) conserva IDs, SHA e branch
+após destroy. Proteja esse diretório. Ainda não há expiração automática.
+Repetir um ID reservado retorna `attempt_exists`.
+
+O handle vale apenas na instância que o emitiu. Aguarde uma operação por
+vez (`workspace_busy`). Exec recebe argv diretamente, descarta os dois fluxos
+de saída e retorna o código de saída. O checkpoint em memória contém
+`baseSha`, `headSha`, `branch` (null em HEAD destacado) e `dirty`. Não salva
+arquivos. Em `cleanup_failed`, repita destroy com o handle do erro após
+corrigir as permissões. Em `unsafe_path`, inspecione a identidade dos diretórios
+antes de repetir. O provider não recupera handles após reinício.
+
+Após o build, rode `bun test ./apps/runner/sandbox.test.ts` como usuário
+sem privilégios. Os testes usam Git real com transporte substituído por
+uma origem temporária, sem conexão externa.
