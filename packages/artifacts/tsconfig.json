@@ -1,0 +1,9 @@
+{
+  "extends": "@forge/tsconfig/base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "dist",
+    "declaration": true
+  },
+  "exclude": ["dist", "node_modules", "**/*.test.ts"]
+}
