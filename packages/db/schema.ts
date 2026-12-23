@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  jsonb,
   boolean,
   index,
   check,
@@ -172,7 +173,13 @@ export const projectRepositories = forge.table(
 
 export const tasks = forge.table(
   "tasks",
-  { ...entity(), project_id: uuid().notNull(), key: text().notNull() },
+  {
+    ...entity(),
+    project_id: uuid().notNull(),
+    key: text().notNull(),
+    title: text(),
+    description: text(),
+  },
   (t) => [
     parent(t, t.project_id, projects),
     unique().on(t.organization_id, t.project_id, t.id),
@@ -252,5 +259,43 @@ export const leases = forge.table(
     primaryKey({ columns: [t.organization_id, t.step_id] }),
     parent(t, t.step_id, steps),
     check("positive_token", sql`${t.fencing_token} > 0`),
+  ],
+);
+
+export const projectDefaults = forge.table(
+  "project_defaults",
+  {
+    organization_id: tenant(),
+    project_id: uuid().notNull(),
+    repository_id: uuid().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organization_id, t.project_id] }),
+    foreignKey({
+      name: "default_link_fk",
+      columns: [t.organization_id, t.project_id, t.repository_id],
+      foreignColumns: [
+        projectRepositories.organization_id,
+        projectRepositories.project_id,
+        projectRepositories.repository_id,
+      ],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const idempotencyKeys = forge.table(
+  "idempotency_keys",
+  {
+    organization_id: tenant(),
+    user_id: text().notNull(),
+    path: text().notNull(),
+    key: text().notNull(),
+    request_hash: text().notNull(),
+    response: jsonb().notNull(),
+    expires_at: expires(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organization_id, t.user_id, t.path, t.key] }),
+    index("idempotency_expiry").on(t.expires_at),
   ],
 );

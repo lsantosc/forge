@@ -14,7 +14,11 @@ try {
   try {
     await admin`CREATE DATABASE ${admin(name)}`;
     try {
-      for (const suite of ["./integration.test.ts", "../../apps/api/auth.integration.test.ts"]) {
+      for (const suite of [
+        "./integration.test.ts",
+        "../../apps/api/auth.integration.test.ts",
+        "../../apps/api/catalog.integration.test.ts",
+      ]) {
         const result = Bun.spawnSync(
           [process.execPath, "test", `${import.meta.dir}/${suite}`, "--timeout", "30000"],
           {
