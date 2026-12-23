@@ -117,12 +117,14 @@ test("LSAC36 C2 passed", async () => {
 
 test("LSAC36 C4 passed", async () => {
 	const { service, objects, input } = setup();
-	const chunked = Buffer.concat([
-		Buffer.from("Authorization: Bearer ghp_123456789012"),
-		Buffer.from(
-			"34567890\nCookie: sid=private\napi_key=private-key\nhttps://example.test/run?token=url-secret\n",
-		),
-	]);
+	const chunked = (async function* () {
+		yield Buffer.from(
+			"Authorization: Bearer ghp_123456789012",
+		);
+		yield Buffer.from(
+			"34567890\nCookie: sid=private\napi_key=private-key\nhttps://example.test/run?token=url-secret#access_token=fragment-secret\n",
+		);
+	})();
 	const result = await service.put(input({ bytes: chunked }));
 	const saved = [...objects.values.values()][0].toString();
 	for (const secret of [
@@ -130,6 +132,7 @@ test("LSAC36 C4 passed", async () => {
 		"sid=private",
 		"private-key",
 		"url-secret",
+		"fragment-secret",
 	])
 		expect(saved).not.toContain(secret);
 	expect(result.sha256).toBe(hash(Buffer.from(saved)));

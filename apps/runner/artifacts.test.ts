@@ -20,7 +20,8 @@ test("LSAC36 C3 passed", async () => {
 			return {
 				id: "artifact-id",
 				sha256: "a".repeat(64),
-				size: input.bytes.byteLength,
+				size:
+					input.bytes instanceof Uint8Array ? input.bytes.byteLength : 0,
 			};
 		},
 	} as unknown as ArtifactService;

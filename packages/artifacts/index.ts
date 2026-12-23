@@ -9,7 +9,7 @@ export type ArtifactInput = {
 	stepId: string;
 	kind: ArtifactKind;
 	key: string;
-	bytes: Uint8Array;
+	bytes: Uint8Array | AsyncIterable<Uint8Array>;
 };
 export type ArtifactRecord = { id: string; sha256: string; size: number };
 export type ArtifactObjects = {
@@ -39,6 +39,21 @@ const kinds = new Set<ArtifactKind>([
 	"report",
 	"checkpoint",
 ]);
+const invalidInput = () => new ArtifactError("invalid_input");
+
+async function collectBytes(input: ArtifactInput["bytes"]) {
+	if (input instanceof Uint8Array) return input;
+	const chunks: Uint8Array[] = [];
+	try {
+		for await (const chunk of input) {
+			if (!(chunk instanceof Uint8Array)) throw invalidInput();
+			chunks.push(chunk);
+		}
+	} catch {
+		throw invalidInput();
+	}
+	return Buffer.concat(chunks);
+}
 
 export function sanitizeArtifact(input: Uint8Array) {
 	let content = Buffer.from(input).toString("utf8");
@@ -54,12 +69,13 @@ export function sanitizeArtifact(input: Uint8Array) {
 			"$1[REDACTED]",
 		)
 		.replace(/(https?:\/\/[^:\s/@]+:)[^@\s/]+@/gi, "$1[REDACTED]@")
-		.replace(/https?:\/\/[^\s?#]+\?[^\s#]*/gi, (value) => {
+		.replace(/https?:\/\/[^\s]+/gi, (value) => {
 			try {
 				const url = new URL(value);
 				for (const key of url.searchParams.keys())
 					if (/token|secret|password|key|auth/i.test(key))
 						url.searchParams.set(key, "[REDACTED]");
+				if (url.hash) url.hash = "[REDACTED]";
 				return url.toString();
 			} catch {
 				return value;
@@ -97,9 +113,10 @@ export class ArtifactService {
 			typeof input.key !== "string" ||
 			!input.key.length ||
 			input.key.includes("\0") ||
-			!(input.bytes instanceof Uint8Array)
+			!(input.bytes instanceof Uint8Array) &&
+			(!input.bytes || typeof input.bytes[Symbol.asyncIterator] !== "function")
 		)
-			throw new ArtifactError("invalid_input");
+			throw invalidInput();
 		const valid = await first<{ id: string }>(
 			sql`
       select s.id from forge.steps s
@@ -110,7 +127,7 @@ export class ArtifactService {
 		);
 		if (!valid) throw notFound();
 
-		const bytes = sanitizeArtifact(input.bytes);
+		const bytes = sanitizeArtifact(await collectBytes(input.bytes));
 		const sha256 = hash(bytes);
 		const size = bytes.byteLength;
 		const inserted = await first<Row>(

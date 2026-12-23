@@ -126,7 +126,7 @@ test("LSAC36 C9 passed", async () => {
 	expect((await request(foreignId)).status).toBe(404);
 });
 
-test("LSAC36 C10 and C13 passed", async () => {
+test("LSAC36 C10 passed", async () => {
 	const service = new ArtifactService(
 		(await import("drizzle-orm/bun-sql")).drizzle(db),
 		objects,
@@ -139,31 +139,51 @@ test("LSAC36 C10 and C13 passed", async () => {
 		key: "authorized",
 		bytes: Buffer.from("report"),
 	});
-	const log = spyOn(console, "log");
-	const error = spyOn(console, "error");
+	const response = await request(result.id);
+	expect(response.status).toBe(200);
+	const body = await response.json();
+	expect(body.url).toContain("expires=300");
+	expect(body).toMatchObject({
+		kind: "report",
+		sha256: result.sha256,
+		size: 6,
+	});
+	expect(Object.keys(body).sort()).toEqual([
+		"expiresAt",
+		"kind",
+		"sha256",
+		"size",
+		"url",
+	]);
+});
+
+test("LSAC36 C13 passed", async () => {
+	const service = new ArtifactService(
+		(await import("drizzle-orm/bun-sql")).drizzle(db),
+		objects,
+	);
+	const result = await service.put({
+		organizationId,
+		runId,
+		stepId,
+		kind: "report",
+		key: "log-check",
+		bytes: Buffer.from("report"),
+	});
+	const messages: string[] = [];
+	const spies = [
+		spyOn(console, "log").mockImplementation((...args) => messages.push(args.join(" "))),
+		spyOn(console, "info").mockImplementation((...args) => messages.push(args.join(" "))),
+		spyOn(console, "warn").mockImplementation((...args) => messages.push(args.join(" "))),
+		spyOn(console, "error").mockImplementation((...args) => messages.push(args.join(" "))),
+		spyOn(console, "debug").mockImplementation((...args) => messages.push(args.join(" "))),
+	];
 	try {
-		const response = await request(result.id);
-		expect(response.status).toBe(200);
-		const body = await response.json();
-		expect(body.url).toContain("expires=300");
-		expect(body).toMatchObject({
-			kind: "report",
-			sha256: result.sha256,
-			size: 6,
-		});
-		expect(Object.keys(body).sort()).toEqual([
-			"expiresAt",
-			"kind",
-			"sha256",
-			"size",
-			"url",
-		]);
-		expect(`${log.mock.calls.flat()}${error.mock.calls.flat()}`).not.toContain(
-			"never-log-this",
-		);
+		expect((await request(result.id)).status).toBe(200);
+		expect(messages.join("\\n")).not.toContain("private.invalid");
+		expect(messages.join("\\n")).not.toContain("never-log-this");
 	} finally {
-		log.mockRestore();
-		error.mockRestore();
+		for (const spy of spies) spy.mockRestore();
 	}
 });
 
