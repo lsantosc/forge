@@ -1,0 +1,19 @@
+{
+  "name": "@forge/artifacts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./s3": "./dist/s3.js"
+  },
+  "scripts": { "build": "bun --bun tsc" },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1196.0",
+    "@aws-sdk/s3-request-presigner": "^3.1196.0",
+    "@forge/db": "workspace:*",
+    "drizzle-orm": "0.45.4"
+  },
+  "devDependencies": {
+    "@forge/tsconfig": "workspace:*"
+  }
+}

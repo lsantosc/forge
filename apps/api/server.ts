@@ -1,6 +1,9 @@
 import "reflect-metadata";
 import { mountCatalog } from "./catalog-http.js";
 import { authorization } from "./authorization.js";
+import { mountArtifacts } from "./artifacts-http.js";
+import { ArtifactService, type ArtifactObjects } from "@forge/artifacts";
+import { s3Artifacts } from "@forge/artifacts/s3";
 import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -14,7 +17,10 @@ const allowed = new Set([
   "POST /api/auth/sign-out",
   "GET /api/auth/get-session",
 ]);
-export async function createApi(env: NodeJS.ProcessEnv) {
+export async function createApi(
+  env: NodeJS.ProcessEnv,
+  artifactObjects: ArtifactObjects = s3Artifacts(env),
+) {
   const { config, db, sql } = connect(env);
   const auth = identity(config, db);
   const handler = toNodeHandler(auth);
@@ -36,6 +42,7 @@ export async function createApi(env: NodeJS.ProcessEnv) {
   });
   const authorize = authorization(auth, db, config.BETTER_AUTH_URL);
   mountCatalog(app, authorize);
+  mountArtifacts(app, authorize, new ArtifactService(db, artifactObjects));
   return {
     app,
     authorize,

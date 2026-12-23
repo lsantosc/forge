@@ -576,8 +576,12 @@ test("LSAC21 C33 - OpenAPI matches HTTP catalog", async () => {
   expect(spec.components.securitySchemes.session.in).toBe("cookie");
   const expected = routes();
   expect(Object.values(spec.paths).flatMap((value) => Object.keys(value as object))).toHaveLength(
-    expected.length,
+    expected.length + 1,
   );
+  const artifact = spec.paths["/api/organizations/{slug}/artifacts/{id}"].get;
+  expect(artifact.operationId).toBe("getArtifact");
+  expect(artifact["x-roles"]).toEqual(["admin", "operator", "reader"]);
+  expect(Object.keys(artifact.responses)).toEqual(["200", "400", "401", "404", "429", "503"]);
   for (const [method, path, body] of expected) {
     const templated = path
       .replace(p, "/projects/{projectId}")

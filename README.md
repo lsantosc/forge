@@ -237,6 +237,20 @@ Para vincular uma conta existente, envie apenas os três campos abaixo.
 {"email":"membro@example.org","organizationSlug":"equipe","role":"reader"}
 ```
 
+## Artefatos privados (LSAC-36)
+
+Configure `ARTIFACTS_BUCKET`, `AWS_REGION` e credenciais AWS pelo provider
+padrão do SDK. `S3_ENDPOINT` permite apontar para um serviço compatível com
+S3 em desenvolvimento e testes. O bucket deve negar acesso público; a API
+emite somente URLs GET assinadas com validade máxima de 5 minutos e limitada
+ao prazo de retenção de 30 dias. A tabela `forge.artifacts` preserva a
+identidade e o SHA-256 dos bytes sanitizados. Rollback de migração não remove
+objetos.
+
+Execute `bun run artifacts:cleanup` periodicamente no host configurado. A
+saída JSON informa `removed` e `failed`; falha parcial retorna código 1 e
+mantém as linhas expiradas para nova tentativa.
+
 A saída JSON traz `status` igual a `created` ou `unchanged` (saída 0).
 Erros trazem `code` em stderr. Entrada inválida, organização ausente e
 conflito de papel retornam 2 (`invalid_input`, `organization_not_found`,

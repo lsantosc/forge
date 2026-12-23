@@ -16,7 +16,9 @@ try {
     try {
       for (const suite of [
         "./integration.test.ts",
+        "../artifacts/integration.test.ts",
         "../../apps/api/auth.integration.test.ts",
+        "../../apps/api/artifacts.integration.test.ts",
         "../../apps/api/catalog.integration.test.ts",
       ]) {
         const result = Bun.spawnSync(
