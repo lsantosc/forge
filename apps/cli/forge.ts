@@ -181,8 +181,21 @@ async function request(profile: Profile, path: string, method = "GET", body?: un
 }
 
 function textOutput(value: unknown) {
-  const parsed = runResponse.parse(value);
-  return `${parsed.id} ${parsed.status}`;
+  return formatRun(value);
+}
+
+function formatRun(value: unknown, expectedId?: string) {
+  const parsed = runResponse.safeParse(value);
+  if (parsed.success === false) return fail("unavailable", 5);
+  if (expectedId && parsed.data.id.toLowerCase() !== expectedId.toLowerCase()) fail("unavailable", 5);
+  return `${parsed.data.id} ${parsed.data.status}`;
+}
+
+function jsonRun(value: unknown, expectedId?: string) {
+  const parsed = runResponse.safeParse(value);
+  if (parsed.success === false) return fail("unavailable", 5);
+  if (expectedId && parsed.data.id.toLowerCase() !== expectedId.toLowerCase()) fail("unavailable", 5);
+  return parsed.data;
 }
 
 async function execute(args: ReturnType<typeof argumentsFor>) {
@@ -217,6 +230,7 @@ async function execute(args: ReturnType<typeof argumentsFor>) {
     if (response!.status === 429) fail("rate_limited", 5);
     if (response!.status >= 500 || response!.status === 404 || response!.status >= 300 && response!.status < 400)
       fail("unavailable", 5);
+    if (response!.status === 400) fail("invalid_input", 4);
     if (!response!.ok) fail("unauthenticated", 3);
     const { cookie, expiresAt } = cookieFrom(response!, args.endpoint);
     await writeProfile({ endpoint: args.endpoint, org: args.org, cookie, expiresAt });
@@ -231,12 +245,12 @@ async function execute(args: ReturnType<typeof argumentsFor>) {
       repositoryId: configuration.defaultRepositoryId,
       workflow: "default",
     }, randomUUID());
-    return args.json ? runResponse.parse(value) : textOutput(value);
+    return args.json ? jsonRun(value) : textOutput(value);
   }
   const [runId, approvalId] = args.values;
   if (args.command === "status") {
     const value = await request(profile, `/runs/${runId}`);
-    return args.json ? runResponse.parse(value) : textOutput(value);
+    return args.json ? jsonRun(value, runId) : formatRun(value, runId);
   }
   if (args.command === "logs") {
     const value = logsResponse.parse(await request(profile, `/runs/${runId}/logs`));
@@ -245,7 +259,7 @@ async function execute(args: ReturnType<typeof argumentsFor>) {
   }
   const path = args.command === "approve" ? `/runs/${runId}/approvals/${approvalId}/approve` : `/runs/${runId}/cancel`;
   const value = await request(profile, path, "POST", {});
-  return args.json ? runResponse.parse(value) : textOutput(value);
+  return args.json ? jsonRun(value, runId) : formatRun(value, runId);
 }
 
 if (import.meta.main) {

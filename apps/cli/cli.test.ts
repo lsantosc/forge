@@ -99,14 +99,14 @@ test("failed init preserves the previous profile", async () => {
     loginCount++;
     return loginCount === 1
       ? Response.json({ token: "ignored" }, { headers: { "Set-Cookie": "better-auth.session_token=mock-cookie; Max-Age=3600; Path=/" } })
-      : json({ code: "invalid_input" }, 400);
+      : json({ code: "unavailable" }, 503);
   });
   const initial = await invoke(context.home, ["init", "--endpoint", context.endpoint, "--org", "forge"], JSON.stringify({ email: "user@example.test", password: "mock-password" }));
   expect(initial.exitCode).toBe(0);
   const path = join(context.home, ".config/forge/session.json");
   const previous = await readFile(path, "utf8");
   const result = await invoke(context.home, ["init", "--endpoint", context.endpoint, "--org", "other"], JSON.stringify({ email: "user@example.test", password: "mock-password" }));
-  expect(result.exitCode).toBe(3);
+  expect(result.exitCode).toBe(5);
   expect(await readFile(path, "utf8")).toBe(previous);
 });
 
@@ -183,6 +183,10 @@ test("status prints the validated run response", async () => {
   const invalid = await invoke(context.home, ["status", runId]);
   expect(invalid.exitCode).toBe(5);
   expect(invalid.stdout.toString()).toBe("");
+  responseId = "66666666-6666-4666-8666-666666666666";
+  const mismatched = await invoke(context.home, ["status", runId]);
+  expect(mismatched.exitCode).toBe(5);
+  expect(mismatched.stdout.toString()).toBe("");
 });
 
 test("logs prints sorted lines and handles an empty list", async () => {
@@ -224,6 +228,10 @@ test("approve posts the approval and prints the response", async () => {
   const invalid = await invoke(context.home, ["approve", runId, approvalId]);
   expect(invalid.exitCode).toBe(5);
   expect(invalid.stdout.toString()).toBe("");
+  responseId = "66666666-6666-4666-8666-666666666666";
+  const mismatched = await invoke(context.home, ["approve", runId, approvalId]);
+  expect(mismatched.exitCode).toBe(5);
+  expect(mismatched.stdout.toString()).toBe("");
 });
 
 test("cancel prints the response", async () => {
@@ -246,6 +254,10 @@ test("cancel prints the response", async () => {
   const invalid = await invoke(context.home, ["cancel", runId]);
   expect(invalid.exitCode).toBe(5);
   expect(invalid.stdout.toString()).toBe("");
+  responseId = "66666666-6666-4666-8666-666666666666";
+  const mismatched = await invoke(context.home, ["cancel", runId]);
+  expect(mismatched.exitCode).toBe(5);
+  expect(mismatched.stdout.toString()).toBe("");
 });
 
 test("emits JSON and maps API errors to stable exit codes", async () => {
@@ -264,6 +276,10 @@ test("emits JSON and maps API errors to stable exit codes", async () => {
     expect(result.stdout.toString()).toBe("");
     expect(result.stderr.toString()).toBe(`${JSON.stringify({ code })}\n`);
   }
+  const invalidInit = await environment(() => json({ code: "invalid_input" }, 400));
+  const badInput = await invoke(invalidInit.home, ["init", "--endpoint", invalidInit.endpoint, "--org", "forge"], JSON.stringify({ email: "user@example.test", password: "mock-password" }));
+  expect(badInput.exitCode).toBe(4);
+  expect(badInput.stderr.toString()).toBe(`${JSON.stringify({ code: "invalid_input" })}\n`);
 });
 
 test("handles timeout, throttling, server errors, and truncated responses", async () => {
