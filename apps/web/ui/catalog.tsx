@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
+import { Button } from "@/components/ui/button";
 import { catalogRequest, RequestError, schemas } from "../lib/catalog-client";
 
 type Project = z.infer<typeof schemas.project>;
@@ -76,7 +77,7 @@ function SignOut() {
   return (
     <div>
       {error && <p className="mb-2 text-sm text-red-700" role="alert">Não foi possível sair. Tente novamente.</p>}
-      <button type="button" className="rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600" disabled={pending} onClick={signOut}>Sair</button>
+      <Button variant="outline" disabled={pending} onClick={signOut}>Sair</Button>
     </div>
   );
 }
@@ -97,7 +98,7 @@ function Frame({ slug, children }: { slug: string; children: React.ReactNode }) 
 }
 
 function Retry({ retry }: { retry: () => void }) {
-  return <button type="button" className="mt-3 rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600" onClick={retry}>Tentar novamente</button>;
+  return <Button className="mt-3" variant="outline" onClick={retry}>Tentar novamente</Button>;
 }
 
 function ProjectsList({ slug }: { slug: string }) {
@@ -138,7 +139,7 @@ function ProjectsList({ slug }: { slug: string }) {
           {projects.map((project) => <li key={project.id} className="min-w-0 rounded-lg border border-slate-200 bg-white p-4"><Link className="block break-all font-medium text-blue-800 underline-offset-4 hover:underline" href={`/${encodeURIComponent(slug)}/projects/${project.id}`}>{project.slug}</Link></li>)}
         </ul>
       )}
-      {cursor && <button type="button" className="mt-5 rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50" disabled={loadingMore} onClick={loadMore}>{loadingMore ? "Carregando…" : "Carregar mais"}</button>}
+      {cursor && <Button className="mt-5" variant="outline" disabled={loadingMore} onClick={loadMore}>{loadingMore ? "Carregando…" : "Carregar mais"}</Button>}
     </section>
   );
 }
@@ -197,7 +198,7 @@ export function ProjectTasks({ slug, projectId }: { slug: string; projectId: str
           </ul>
         ) : <p className="mt-3 text-slate-600">Nenhuma tarefa</p>}
         {taskPageError && <p role="alert" className="mt-3 text-sm text-red-700">Não foi possível carregar mais tarefas.</p>}
-        {taskCursor && <button type="button" className="mt-4 rounded-md border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50" disabled={loadingMoreTasks} onClick={loadMoreTasks}>{loadingMoreTasks ? "Carregando…" : "Carregar mais"}</button>}
+        {taskCursor && <Button className="mt-4" variant="outline" disabled={loadingMoreTasks} onClick={loadMoreTasks}>{loadingMoreTasks ? "Carregando…" : "Carregar mais"}</Button>}
       </section>
     </Frame>
   );

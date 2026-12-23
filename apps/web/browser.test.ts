@@ -15,6 +15,7 @@ let availableRuns: "missing" | "empty" | "data" = "missing";
 let delayAlpha = false;
 let longTaskKey = false;
 let rejectLogin = false;
+const signInRequests: Array<{ email: string; password: string }> = [];
 const delayedPaths = new Set<string>();
 let failTasks = 0;
 let failRuns = 0;
@@ -44,8 +45,9 @@ const json = (body: unknown, status = 200, headers?: HeadersInit) =>
 function projectItems(slug: string) {
   if (slug === "empty") return [];
   if (slug === "alpha") return [project("Alpha Project")];
-  if (slug !== "many") return [project()];
-  return Array.from({ length: 21 }, (_, index) => ({ id: uuid(index + 1), slug: `project-${index + 1}` }));
+  const count = slug === "many" ? 21 : slug === "exact20" ? 20 : slug === "many41" ? 41 : 0;
+  if (count === 0) return [project()];
+  return Array.from({ length: count }, (_, index) => ({ id: uuid(index + 1), slug: `project-${index + 1}` }));
 }
 
 async function handleApi(request: Request) {
@@ -56,6 +58,7 @@ async function handleApi(request: Request) {
     return json(request.headers.get("cookie")?.includes("session=valid") ? { user: { id: "member" } } : null);
   }
   if (url.pathname === "/api/auth/sign-in/email" && request.method === "POST") {
+    signInRequests.push((await request.clone().json()) as { email: string; password: string });
     if (rejectLogin) return json({ code: "INVALID_CREDENTIALS" }, 401);
     return json({ user: { id: "member" } }, 200, { "Set-Cookie": "session=valid; Path=/; HttpOnly; SameSite=Lax" });
   }
@@ -84,7 +87,8 @@ async function handleApi(request: Request) {
       failTasks -= 1;
       return json({ code: "unavailable" }, 503);
     }
-    const all = slug === "empty" ? [] : slug === "many" ? Array.from({ length: 21 }, (_, index) => ({ ...task(`TASK-${index + 1}`), id: uuid(index + 101) })) : [task(longTaskKey ? "K".repeat(200) : "OPS-1")];
+    const taskCount = slug === "many" ? 21 : slug === "exact20" ? 20 : slug === "many41" ? 41 : 0;
+    const all = slug === "empty" ? [] : taskCount ? Array.from({ length: taskCount }, (_, index) => ({ ...task(`TASK-${index + 1}`), id: uuid(index + 101) })) : [task(longTaskKey ? "K".repeat(200) : "OPS-1")];
     const limit = Number(url.searchParams.get("limit") ?? 20);
     const after = url.searchParams.get("after");
     const start = after ? all.findIndex((item) => item.id === after) + 1 : 0;
@@ -171,6 +175,7 @@ beforeEach(() => {
   delayedPaths.clear();
   failTasks = 0;
   failRuns = 0;
+  signInRequests.length = 0;
   calls.clear();
 });
 
@@ -179,6 +184,8 @@ test("C1 - login loads projects from authenticated organization", async () => {
   await signIn(page);
   await expect(page.getByRole("heading", { name: "Projetos" })).toBeVisible();
   await expect(page.getByRole("link", { name: "store" })).toBeVisible();
+  expect(signInRequests).toEqual([{ email: "member@example.org", password: "correct" }]);
+  expect(calls.get("GET /api/organizations/acme/projects") ?? 0).toBeGreaterThan(0);
   await page.close();
 });
 
@@ -226,13 +233,13 @@ test("C5 - each list announces loading in a status region", async () => {
   await page.getByLabel("Senha").fill("correct");
   await page.getByLabel("Slug da organização").fill("alpha");
   await page.getByRole("button", { name: "Entrar" }).click();
-  await expect(page.getByRole("status").first()).toBeVisible();
+  await expect(page.getByRole("status").first()).toHaveText("Carregando…");
   delayedPaths.add(`projects/${projectId}/tasks`);
   await page.goto(`${webOrigin}/alpha/projects/${projectId}`);
-  await expect(page.getByRole("status").first()).toBeVisible();
+  await expect(page.getByRole("status").first()).toHaveText("Carregando…");
   delayedPaths.add(`projects/${projectId}/tasks/${taskId}/runs`);
   await page.goto(`${webOrigin}/alpha/projects/${projectId}/tasks/${taskId}`);
-  await expect(page.getByRole("status").first()).toBeVisible();
+  await expect(page.getByRole("status").first()).toHaveText("Carregando…");
   await page.close();
 });
 
@@ -268,6 +275,7 @@ test("C7 - pagination appends ordered unique pages of 20", async () => {
   expect(await page.locator("ul li a").count()).toBe(21);
   const ids = await page.locator("ul li a").evaluateAll((links) => links.map((link) => (link as HTMLAnchorElement).href));
   expect(new Set(ids).size).toBe(21);
+  expect(ids).toEqual(Array.from({ length: 21 }, (_, index) => `${webOrigin}/many/projects/${uuid(index + 1)}`));
   await page.close();
   const tasksPage = await browser.newPage();
   await tasksPage.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
@@ -276,7 +284,27 @@ test("C7 - pagination appends ordered unique pages of 20", async () => {
   await tasksPage.getByRole("button", { name: "Carregar mais" }).click();
   await expect(tasksPage.getByRole("link", { name: "TASK-21" })).toBeVisible();
   expect(await tasksPage.locator("section ul li a").count()).toBe(21);
+  expect(await tasksPage.locator("section ul li a").allTextContents()).toEqual(Array.from({ length: 21 }, (_, index) => `TASK-${index + 1}`));
   await tasksPage.close();
+
+  const exactPage = await browser.newPage();
+  await exactPage.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
+  await exactPage.goto(`${webOrigin}/exact20/projects`);
+  await expect(exactPage.getByRole("link", { name: "project-20" })).toBeVisible();
+  await expect(exactPage.getByRole("button", { name: "Carregar mais" })).toHaveCount(0);
+  await exactPage.close();
+
+  const multiPage = await browser.newPage();
+  await multiPage.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
+  await multiPage.goto(`${webOrigin}/many41/projects`);
+  await expect(multiPage.getByRole("link", { name: "project-20" })).toBeVisible();
+  await multiPage.getByRole("button", { name: "Carregar mais" }).click();
+  await expect(multiPage.getByRole("link", { name: "project-40" })).toBeVisible();
+  await multiPage.getByRole("button", { name: "Carregar mais" }).click();
+  await expect(multiPage.getByRole("link", { name: "project-41" })).toBeVisible();
+  const multiPageItems = await multiPage.locator("ul li a").allTextContents();
+  expect(multiPageItems).toEqual(Array.from({ length: 41 }, (_, index) => `project-${index + 1}`));
+  await multiPage.close();
 });
 
 test("C8 - null cursor hides load more", async () => {
@@ -301,12 +329,15 @@ test("C9 - retry reloads only the failed list", async () => {
   failRuns = 1;
   await page.goto(`${webOrigin}/acme/projects/${projectId}/tasks/${taskId}`);
   await expect(page.getByText("Execuções indisponíveis.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Tarefa OPS-1" })).toBeVisible();
   const taskReads = calls.get(`GET /api/organizations/acme/projects/${projectId}/tasks/${taskId}`) ?? 0;
   const runReads = calls.get(`GET /api/organizations/acme/projects/${projectId}/tasks/${taskId}/runs`) ?? 0;
+  availableRuns = "data";
   await page.getByRole("button", { name: "Tentar novamente" }).click();
-  await expect(page.getByText("Execuções indisponíveis.")).toBeVisible();
+  await expect(page.getByText(uuid(101))).toBeVisible();
+  await expect(page.getByText("queued", { exact: true })).toBeVisible();
   expect(calls.get(`GET /api/organizations/acme/projects/${projectId}/tasks/${taskId}`) ?? 0).toBe(taskReads);
-  expect(calls.get(`GET /api/organizations/acme/projects/${projectId}/tasks/${taskId}/runs`) ?? 0).toBe(runReads + 1);
+  expect(calls.get(`GET /api/organizations/acme/projects/${projectId}/tasks/${taskId}/runs`) ?? 0).toBeGreaterThan(runReads);
   await page.close();
 });
 
@@ -315,6 +346,7 @@ test("C10 - sign out ends session and returns to login", async () => {
   await page.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
   await page.goto(`${webOrigin}/acme/projects`);
   await page.getByRole("button", { name: "Sair" }).click();
+  expect((await page.context().cookies(webOrigin)).some((cookie) => cookie.name === "session" && cookie.value === "valid")).toBe(false);
   await expect(page.getByRole("heading", { name: "Entrar no Forge" })).toBeVisible();
   await page.close();
 });
@@ -328,6 +360,21 @@ test("C11 - stale organization response is discarded after slug change", async (
   await page.goto(`${webOrigin}/beta/projects`);
   await expect(page.getByRole("link", { name: "store" })).toBeVisible();
   await expect(page.getByText("Alpha" )).toHaveCount(0);
+
+  await page.goto(`${webOrigin}/many/projects`);
+  await page.getByRole("button", { name: "Carregar mais" }).click();
+  await expect(page.getByRole("link", { name: "project-21" })).toBeVisible();
+  await page.goto(`${webOrigin}/acme/projects`);
+  await expect(page.getByRole("link", { name: "store" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "project-21" })).toHaveCount(0);
+
+  delayedPaths.add(`projects/${projectId}/tasks`);
+  await page.goto(`${webOrigin}/many/projects/${projectId}`);
+  await expect(page.getByRole("link", { name: "TASK-20" })).toBeVisible();
+  await page.getByRole("button", { name: "Carregar mais" }).click();
+  await page.goto(`${webOrigin}/acme/projects/${projectId}`);
+  await expect(page.getByRole("link", { name: "OPS-1" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "TASK-21" })).toHaveCount(0);
   await page.close();
 });
 
@@ -395,6 +442,7 @@ test("C16 - runs endpoint absence never fabricates an accepted run", async () =>
   await page.goto(`${webOrigin}/acme/projects/${projectId}/tasks/${taskId}`);
   await expect(page.getByText("Execuções indisponíveis.")).toBeVisible();
   await expect(page.getByText(uuid(101))).toHaveCount(0);
+  await expect(page.locator("section").last().locator("li")).toHaveCount(0);
   await page.close();
 });
 
@@ -408,10 +456,12 @@ test("C17 - no run write is sent without runs endpoint", async () => {
 });
 
 test("C18 - no run write is sent while endpoint is unavailable", async () => {
+  failRuns = 2;
   const page = await browser.newPage();
   await page.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
   await page.goto(`${webOrigin}/acme/projects/${projectId}/tasks/${taskId}`);
   await expect(page.getByText("Execuções indisponíveis.")).toBeVisible();
+  expect(calls.get(`GET /api/organizations/acme/projects/${projectId}/tasks/${taskId}/runs`) ?? 0).toBeGreaterThan(0);
   expect(calls.get(`POST /api/organizations/acme/projects/${projectId}/tasks/${taskId}/runs`) ?? 0).toBe(0);
   await page.close();
 });

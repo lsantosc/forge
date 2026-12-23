@@ -2,6 +2,7 @@
   "extends": "@forge/tsconfig/base.json",
   "compilerOptions": {
     "allowJs": true,
+    "baseUrl": ".",
     "esModuleInterop": true,
     "incremental": true,
     "jsx": "preserve",
@@ -10,6 +11,7 @@
     "moduleResolution": "bundler",
     "noEmit": true,
     "plugins": [{ "name": "next" }],
+    "paths": { "@/*": ["./*"] },
     "resolveJsonModule": true,
     "target": "es2017"
   },

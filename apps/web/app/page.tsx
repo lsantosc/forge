@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { slug as organizationSlug } from "@forge/contracts";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -46,11 +48,11 @@ export default function LoginPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Entrar no Forge</h1>
         <p className="mt-2 text-sm text-slate-600">Acesse os projetos da sua organização.</p>
         <form className="mt-7 grid gap-4" onSubmit={submit}>
-          <label className="grid gap-1.5 text-sm font-medium">
+          <label htmlFor="email" className="grid gap-1.5 text-sm font-medium">
             E-mail
-            <input
+            <Input
               autoComplete="username"
-              className="h-10 min-w-0 rounded-md border border-slate-300 px-3 outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              id="email"
               name="email"
               onChange={(event) => setEmail(event.target.value)}
               required
@@ -58,11 +60,11 @@ export default function LoginPage() {
               value={email}
             />
           </label>
-          <label className="grid gap-1.5 text-sm font-medium">
+          <label htmlFor="password" className="grid gap-1.5 text-sm font-medium">
             Senha
-            <input
+            <Input
               autoComplete="current-password"
-              className="h-10 min-w-0 rounded-md border border-slate-300 px-3 outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              id="password"
               name="password"
               onChange={(event) => setPassword(event.target.value)}
               required
@@ -70,11 +72,11 @@ export default function LoginPage() {
               value={password}
             />
           </label>
-          <label className="grid gap-1.5 text-sm font-medium">
+          <label htmlFor="organization-slug" className="grid gap-1.5 text-sm font-medium">
             Slug da organização
-            <input
+            <Input
               autoComplete="organization"
-              className="h-10 min-w-0 rounded-md border border-slate-300 px-3 outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              id="organization-slug"
               name="slug"
               onChange={(event) => setSlug(event.target.value)}
               required
@@ -82,13 +84,13 @@ export default function LoginPage() {
             />
           </label>
           {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
-          <button
-            className="mt-2 h-10 rounded-md bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50"
+          <Button
+            className="mt-2"
             disabled={pending}
             type="submit"
           >
             {pending ? "Entrando…" : "Entrar"}
-          </button>
+          </Button>
         </form>
       </section>
     </main>
