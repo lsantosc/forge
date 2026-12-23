@@ -43,6 +43,8 @@ export interface AgentAdapter {
   resume?(sessionId: string): Promise<AgentSession>;
 }
 
+export * from "./catalog.js";
+
 export const sandboxRequest = z
   .object({
     organizationId: z.uuid(),

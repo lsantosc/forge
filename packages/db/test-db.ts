@@ -14,21 +14,30 @@ try {
   try {
     await admin`CREATE DATABASE ${admin(name)}`;
     try {
-      const result = Bun.spawnSync(
-        [process.execPath, "test", `${import.meta.dir}/integration.test.ts`, "--timeout", "30000"],
-        {
-          env: {
-            ...process.env,
-            TEST_DATABASE_URL: target.href,
-            DATABASE_URL: "",
-            FORGE_TEST_DB: name,
-            NO_COLOR: "1",
+      for (const suite of [
+        "./integration.test.ts",
+        "../../apps/api/auth.integration.test.ts",
+        "../../apps/api/catalog.integration.test.ts",
+      ]) {
+        const result = Bun.spawnSync(
+          [process.execPath, "test", `${import.meta.dir}/${suite}`, "--timeout", "30000"],
+          {
+            env: {
+              ...process.env,
+              TEST_DATABASE_URL: target.href,
+              DATABASE_URL: "",
+              FORGE_TEST_DB: name,
+              NO_COLOR: "1",
+            },
+            stdout: "inherit",
+            stderr: "inherit",
           },
-          stdout: "inherit",
-          stderr: "inherit",
-        },
-      );
-      process.exitCode = result.exitCode === 0 ? 0 : 1;
+        );
+        if (result.exitCode !== 0) {
+          process.exitCode = 1;
+          break;
+        }
+      }
     } finally {
       await admin`DROP DATABASE ${admin(name)} WITH (FORCE)`;
     }

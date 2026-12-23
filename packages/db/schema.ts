@@ -1,6 +1,9 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  jsonb,
+  boolean,
+  index,
   check,
   foreignKey,
   pgSchema,
@@ -11,6 +14,74 @@ import {
   uuid,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
+
+export const auth = pgSchema("auth");
+const timestamps = () => ({
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull()
+    .$onUpdate(() => new Date()),
+});
+const expires = () => timestamp("expires_at", { withTimezone: true }).notNull();
+export const user = auth.table("user", {
+  id: text().primaryKey(),
+  name: text().notNull(),
+  email: text().unique().notNull(),
+  emailVerified: boolean("email_verified").default(false).notNull(),
+  image: text(),
+  ...timestamps(),
+});
+const userId = () =>
+  text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" });
+export const session = auth.table(
+  "session",
+  {
+    id: text().primaryKey(),
+    userId: userId(),
+    token: text().unique().notNull(),
+    expiresAt: expires(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    ...timestamps(),
+  },
+  (t) => [index("session_user").on(t.userId)],
+);
+export const account = auth.table(
+  "account",
+  {
+    id: text().primaryKey(),
+    userId: userId(),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", {
+      withTimezone: true,
+    }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", {
+      withTimezone: true,
+    }),
+    scope: text(),
+    password: text(),
+    ...timestamps(),
+  },
+  (t) => [index("account_user").on(t.userId)],
+);
+export const verification = auth.table(
+  "verification",
+  {
+    id: text().primaryKey(),
+    identifier: text().notNull(),
+    value: text().notNull(),
+    expiresAt: expires(),
+    ...timestamps(),
+  },
+  (t) => [index("verification_identifier").on(t.identifier)],
+);
 
 export const forge = pgSchema("forge");
 const id = () => uuid().defaultRandom().primaryKey();
@@ -46,7 +117,9 @@ export const memberships = forge.table(
   "memberships",
   {
     organization_id: tenant(),
-    user_id: text().notNull(),
+    user_id: text()
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
     role: text().notNull(),
   },
   (t) => [
@@ -100,7 +173,13 @@ export const projectRepositories = forge.table(
 
 export const tasks = forge.table(
   "tasks",
-  { ...entity(), project_id: uuid().notNull(), key: text().notNull() },
+  {
+    ...entity(),
+    project_id: uuid().notNull(),
+    key: text().notNull(),
+    title: text(),
+    description: text(),
+  },
   (t) => [
     parent(t, t.project_id, projects),
     unique().on(t.organization_id, t.project_id, t.id),
@@ -180,5 +259,43 @@ export const leases = forge.table(
     primaryKey({ columns: [t.organization_id, t.step_id] }),
     parent(t, t.step_id, steps),
     check("positive_token", sql`${t.fencing_token} > 0`),
+  ],
+);
+
+export const projectDefaults = forge.table(
+  "project_defaults",
+  {
+    organization_id: tenant(),
+    project_id: uuid().notNull(),
+    repository_id: uuid().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organization_id, t.project_id] }),
+    foreignKey({
+      name: "default_link_fk",
+      columns: [t.organization_id, t.project_id, t.repository_id],
+      foreignColumns: [
+        projectRepositories.organization_id,
+        projectRepositories.project_id,
+        projectRepositories.repository_id,
+      ],
+    }).onDelete("restrict"),
+  ],
+);
+
+export const idempotencyKeys = forge.table(
+  "idempotency_keys",
+  {
+    organization_id: tenant(),
+    user_id: text().notNull(),
+    path: text().notNull(),
+    key: text().notNull(),
+    request_hash: text().notNull(),
+    response: jsonb().notNull(),
+    expires_at: expires(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organization_id, t.user_id, t.path, t.key] }),
+    index("idempotency_expiry").on(t.expires_at),
   ],
 );
