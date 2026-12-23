@@ -25,9 +25,9 @@ Use `bun run test` para compilar e testar os workspaces, incluindo as
 entradas compiladas. O comando direto `bun test` faz outra descoberta
 de arquivos e pode incluir experimentos.
 
-Cada app em `apps/` imprime seu identificador e encerra. Após o build,
-`bun apps/api/dist/index.js` imprime `api`. As outras entradas são
-`web`, `cli`, `workflow-worker` e `runner`. Nenhuma precisa de Docker,
+A API requer configuração e banco conforme descrito abaixo. As entradas
+`web`, `cli`, `workflow-worker` e `runner` imprimem seu identificador
+e encerram. Nenhuma dessas quatro precisa de Docker,
 credenciais ou serviços ativos. O [experimento da LSAC-17](experiments/codex-app-server/README.md)
 tem instalação e testes independentes.
 
@@ -161,9 +161,9 @@ o acesso do perfil local, rode
 
 ## Banco do Forge
 
-O pacote `@forge/db` define o esquema `forge` no PostgreSQL 17. O Drizzle
+O pacote `@forge/db` define os esquemas `forge` e `auth` no PostgreSQL 17. O Drizzle
 registra migrações em `forge_migrations.__drizzle_migrations`. Reserve
-os dois esquemas para o Forge. Use um banco próprio, separado do Temporal.
+os três esquemas para o Forge. Use um banco próprio, separado do Temporal.
 Injete URLs PostgreSQL pelo ambiente local ou pelo gerenciador de segredos.
 Não as imprima, passe como argumentos ou inclua em commits e artefatos.
 
@@ -211,3 +211,211 @@ implementam RBAC, renovação de leases ou validação do fencing na publicaçã
    os dados e validar o destino. Volte à versão anterior da aplicação, troque
    a conexão para a restauração conferida, valide a leitura sentinela e só
    então reabra escritas. Preserve a origem até concluir a conferência.
+
+## Autenticação e autorização
+
+Use PostgreSQL 17. Após o build e as migrações, injete `DATABASE_URL`,
+`BETTER_AUTH_URL` (origem pública HTTPS sem barra final) e `BETTER_AUTH_SECRET`
+(segredo aleatório de pelo menos 32 caracteres, estável entre reinícios).
+HTTP é aceito apenas para desenvolvimento em loopback. Execute
+`bun run --cwd apps/api start`. O processo escuta em 127.0.0.1, porta
+`PORT` ou 3000. Publique na mesma origem via proxy TLS local. Preserve
+o cabeçalho Origin e não registre corpos, cookies ou credenciais no proxy.
+Cada processo limita por endereço do par TCP e rota, com 10 tentativas
+de login e 100 chamadas de cada outra rota em 60 segundos. Clientes atrás
+do mesmo proxy compartilham essa cota. O excesso retorna 429.
+
+### Provisionamento no host
+
+Crie a organização previamente. Entregue um objeto JSON por stdin a
+`bun run --silent --cwd apps/api provision`, sem flags, a partir de um
+gerenciador de segredos. Para uma conta nova inclua `name`, `email`,
+`password` (8 a 128 caracteres), `organizationSlug` e `role`.
+Para vincular uma conta existente, envie apenas os três campos abaixo.
+
+```json
+{"email":"membro@example.org","organizationSlug":"equipe","role":"reader"}
+```
+
+A saída JSON traz `status` igual a `created` ou `unchanged` (saída 0).
+Erros trazem `code` em stderr. Entrada inválida, organização ausente e
+conflito de papel retornam 2 (`invalid_input`, `organization_not_found`,
+`role_conflict`). Falha transacional retorna 1 (`provision_failed`).
+O comando não altera papéis ou senhas de contas existentes. O cadastro
+público está fechado.
+
+### Sessão HTTP
+
+Exemplo no cliente da mesma origem, com credenciais recebidas em memória.
+Não imprima as respostas de autenticação.
+
+```js
+async function verificarSessao(email, password) {
+  const post = (rota, dados) => fetch("/api/auth/" + rota, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(dados),
+  })
+  const login = await post("sign-in/email", { email, password })
+  if (!login.ok) throw Error(String(login.status))
+  try {
+    const resposta = await fetch("/api/auth/get-session")
+    if (!resposta.ok) throw Error(String(resposta.status))
+    return (await resposta.json())?.user.id
+  } finally {
+    const saida = await post("sign-out", {})
+    if (!saida.ok) throw Error(String(saida.status))
+  }
+}
+```
+
+POST exige Origin igual a BETTER_AUTH_URL (403 se divergente). Login
+inválido retorna 401. O cookie HttpOnly usa SameSite=Lax e Secure em HTTPS.
+Sem sessão válida, get-session responde 200 com `null`.
+
+Para operações de tenant em `/api/organizations/:slug/…`, passe a ação fixa
+da rota a `authorize` e use o contexto entregue ao handler. A API verifica o
+vínculo em cada transação. Reader pode ler, operator também executa e aprova,
+admin também administra. A API retorna 401 sem sessão, 404 para vínculo
+ou recurso ausente no tenant e 403 para ação negada. Somente a suíte
+`bun run test:db` monta as rotas de prova.
+
+### Reconciliação de vínculos e reversão
+
+Suspenda escritas e ensaie em cópia restaurada. A migração 0001 cria
+as tabelas de login antes da FK de 0002. Se `bun run db:migrate` retornar
+1 com `migration failed orphan_memberships`, mantenha a API desligada.
+Em sessão administrativa protegida, localize os vínculos pendentes.
+
+```sql
+SELECT m.organization_id, m.user_id, m.role
+FROM forge.memberships m
+LEFT JOIN auth."user" u ON u.id = m.user_id
+WHERE u.id IS NULL;
+```
+
+Confirme cada correspondência com o responsável pela organização. Para
+conta nova, provisione o mesmo papel na organização e confira o novo ID.
+Em transação, bloqueie os vínculos envolvidos e transfira a referência
+legada para o ID verificado. Se o par já existe, confirme o papel e arquive
+o mapeamento antes de consolidar a duplicata. Em caso de conflito, interrompa
+e peça a decisão do responsável. Nunca associe por semelhança de nome.
+Confira a consulta vazia, repita a migração e valide os papéis antes de liberar.
+
+Para reverter a API, preserve contas e vínculos. Se o escritor anterior
+exigir IDs externos, suspenda escritas e aplique uma migração compensatória
+versionada com `ALTER TABLE forge.memberships DROP CONSTRAINT memberships_user_id_user_id_fk`.
+Revalide os IDs e reaplique a FK em nova migração ao avançar. Não edite
+o histórico de migrações. Para retorno integral, use o procedimento de
+restauração acima.
+
+### Projetos, repositórios e tarefas
+
+Com PostgreSQL 17, execute `bun install --frozen-lockfile`, `bun run build` e
+`bun run db:migrate` antes de iniciar a API. A migration `0003_catalog`
+preserva IDs e deixa título e descrição das tarefas existentes em null.
+A configuração de sessão e banco continua a mesma. Para reverter a aplicação,
+preserve as colunas e tabelas novas até exportar os dados e completar 24 horas
+desde o último POST com chave.
+
+Consulte o [OpenAPI 3.1](apps/api/openapi.json) para formatos, papéis e erros.
+Após alterar os contratos Zod, rode `bun run build && bun apps/api/dist/openapi.js`
+na raiz e versione o JSON. `bun run test:db` confere o documento contra o
+gerador e exercita a API com PostgreSQL temporário.
+
+Um admin pode executar este exemplo em uma página autenticada da mesma origem.
+Troque `acme` pela organização desejada. Em clientes HTTP externos, envie o
+cookie da sessão e o cabeçalho `Origin` igual a `BETTER_AUTH_URL` nas escritas.
+
+```js
+const base = "/api/organizations/acme"
+async function enviar(method, path, data, key) {
+  const res = await fetch(base + path, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(key && { "Idempotency-Key": key }),
+    },
+    body: JSON.stringify(data),
+  })
+  if (res.status === 204) return
+  const body = await res.json()
+  if (!res.ok) throw new Error(body.code)
+  return body
+}
+const chave = crypto.randomUUID()
+const projeto = await enviar("POST", "/projects", { slug: "loja" }, chave)
+const repo = await enviar("POST", "/repositories", {
+  canonicalUrl: "https://git.example.org/acme/loja",
+})
+const path = "/projects/" + projeto.id
+await enviar("PUT", path + "/repositories/" + repo.id)
+await enviar("PUT", path + "/configuration", { defaultRepositoryId: repo.id })
+await enviar("POST", path + "/tasks", { key: "L-1", title: "Revisar checkout" })
+```
+
+- Todos os membros leem. Admin mantém projetos, repos e configuração.
+  Operator também cria e edita tarefas. Só admin exclui. PATCH preserva
+  campos omitidos. Use null para limpar título ou descrição.
+- GET nas coleções devolve `{items,nextCursor}` por UUID crescente.
+  Use `?limit=20` (1 a 100) e passe o cursor como `after` até receber null.
+  A lista reflete o banco em cada requisição.
+- POST aceita `Idempotency-Key` opcional de 1 a 128 caracteres ASCII
+  visíveis sem espaços. Reutilize a chave e o corpo no mesmo caminho
+  com o mesmo usuário para recuperar o 201 original por 24 horas, mesmo
+  após edição. Outro corpo retorna 409 `idempotency_conflict`.
+  Uma chave de negócio repetida em criação independente retorna 409
+  `duplicate`. Registros vencidos são removidos na próxima escrita com
+  chave bem-sucedida. Antes de excluir uma organização, aguarde o vencimento
+  e remova seus registros expirados.
+- Se houver vínculos, trocar a URL retorna 409 `in_use`. Cadastre outro
+  repo e vincule-o. Para desvincular o padrão, primeiro troque a seleção
+  ou envie `{ "defaultRepositoryId": null }`. Runs bloqueiam a exclusão
+  da tarefa e do vínculo. Um projeto novo começa sem padrão.
+- Envie o corpo em JSON. Use HTTPS canônico sem credenciais, query,
+  fragmento, barra final ou sufixo .git, com host minúsculo. Dados inválidos
+  retornam 400 `invalid_input`. Não envie segredos nos cadastros.
+
+## Histórico de sessões (LSAC-31)
+
+Com PostgreSQL 17 e as variáveis de banco e autenticação descritas acima, execute
+`bun run build` e `bun run db:migrate`. A migração 0004 mantém o histórico
+anterior com contexto nulo. Para reverter a aplicação, pare os novos produtores e
+preserve as colunas. A leitura não inicia processos Codex.
+
+No runner use `openRecorded(db, registry, options, secrets)` ou
+`resumeRecorded(db, registry, options, sessionId, secrets, position)` de
+`apps/runner/history.ts`. Passe a conexão Drizzle, o registry exclusivo do
+perfil e workspace autorizados e os valores secretos conhecidos pelo processo.
+O chamador confiável fornece `organizationId`, `stepId`, `adapterId`,
+`adapterVersion`, `agentVersion` e `workspaceRef` lógico. Não use caminhos,
+tokens ou IDs fornecidos por usuários como contexto. Preserve o mesmo vínculo
+entre referência, workspace e perfil ao recriar o registry. Somente o
+responsável exclusivo pela etapa pode retomar após interrupção.
+
+Antes da tentativa, obtenha a posição com
+`(await sessionState(db, { organizationId, sessionId })).next` do pacote
+`@forge/db/history`. Guarde esse bigint com a tentativa. Em caso de resposta
+perdida, repita a confirmação com a posição original. Consulte outra posição
+apenas para uma nova retomada.
+
+Use o UUID Forge retornado em `id` para a retomada. Consuma o stream de
+`prompt(text)` até o terminal e chame `dispose()` em finally. O stream ao vivo
+é privado. Não registre entradas, saídas, segredos ou o ID nativo nos logs.
+O histórico guarda apenas metadados dos deltas. Uma queda perde o texto parcial.
+Na retomada, um turno aberto recebe `failed/runner_interrupted` antes de
+`resumed`, sem executar novamente o prompt. O suporte depende da capability
+do adapter e da disponibilidade do perfil original. Em falha de confirmação
+reconcilie o histórico antes de continuar. Repita escritas com a sequência e
+o conteúdo sanitizado originais. Lacunas e conflitos são rejeitados.
+
+Membros autenticados consultam
+`GET /api/organizations/:slug/sessions/:sessionId/history?limit=20`.
+A resposta contém `session`, `items` e `nextCursor`. Passe o cursor decimal como
+`after` exclusivo até receber null. Preserve as sequências como strings.
+O limite é de 1 a 100. O contrato completo fica em `apps/api/openapi.json`.
+
+Para reproduzir, configure `TEST_DATABASE_URL` apontando a um servidor de
+teste com permissão de criar bancos. Rode `bun run test:db` para as provas
+LSAC31 com credenciais sintéticas, inclusive o App Server simulado, e
+`bun run test` para as suítes locais. Nenhuma conta de agente é necessária.

@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 
-const threadId = crypto.randomUUID();
+let threadId = crypto.randomUUID();
 let turnId = "";
 let mode = "";
 const send = (value: unknown) => console.log(JSON.stringify(value));
@@ -29,10 +29,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "account/read")
     reply({ account: existsSync("empty") ? null : { type: "chatgpt" } });
   else if (method === "thread/start" || method === "thread/resume") {
+    threadId = p.threadId ?? threadId;
     writeFileSync("native", p.threadId ?? threadId);
     writeFileSync("thread", JSON.stringify(p));
     reply({
-      thread: { id: p.threadId ?? threadId },
+      thread: { id: threadId, cwd: process.cwd() },
       approvalPolicy: "on-request",
       approvalsReviewer: "user",
       sandbox: {

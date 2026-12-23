@@ -1,3 +1,4 @@
+import type { capabilities } from "./history.js";
 import { z } from "zod";
 
 export const appName = z.enum([
@@ -9,9 +10,7 @@ export const appName = z.enum([
 ]);
 
 export const adapterId = z.string().regex(/\S/);
-export const capabilities = z.array(
-  z.enum(["approval", "interrupt", "resume"]),
-);
+export * from "./history.js";
 export type Capability = z.infer<typeof capabilities>[number];
 
 export type AgentEvent =
@@ -42,3 +41,4 @@ export interface AgentAdapter {
   open(): Promise<AgentSession>;
   resume?(sessionId: string): Promise<AgentSession>;
 }
+export * from "./catalog.js";

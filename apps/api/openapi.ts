@@ -1,0 +1,97 @@
+import {
+  catalog,
+  operations,
+  paginated,
+  prefix,
+  actionFor,
+  idempotencyKey,
+  uuid,
+  slug,
+  historyPage,
+  page,
+} from "@forge/contracts";
+import { z } from "zod";
+const paths: Record<string, Record<string, unknown>> = {};
+const schema = (s: z.ZodType) => z.toJSONSchema(s, { io: "input", target: "draft-2020-12" });
+const content = (s: z.ZodType) => ({ "application/json": { schema: schema(s) } });
+for (const op of operations) {
+  const [method, path, input, output] = catalog[op];
+  const route = (prefix + path).replace(/:(\w+)/g, "{$1}");
+  const parameters: object[] = Array.from(route.matchAll(/\{(\w+)\}/g), ([, name]) => ({
+    name,
+    in: "path",
+    required: true,
+    schema: schema(name === "slug" ? slug : uuid),
+  }));
+  if (paginated.has(op))
+    for (const [name, param] of Object.entries((op === "history" ? historyPage : page).shape))
+      parameters.push({ name, in: "query", schema: schema(param) });
+  if (method === "POST")
+    parameters.push({
+      name: "Idempotency-Key",
+      in: "header",
+      description: "Repetição por usuário, organização e caminho por 24 horas.",
+      schema: schema(idempotencyKey),
+    });
+  if (method !== "GET")
+    parameters.push({
+      name: "Origin",
+      in: "header",
+      required: true,
+      schema: { type: "string", format: "uri" },
+    });
+  const responses: Record<number, object> = {};
+  responses[method === "POST" ? 201 : output ? 200 : 204] = {
+    description: "Sucesso",
+    ...(output && { content: content(output) }),
+  };
+  const errors: Record<number, string[]> = {
+    400: ["invalid_input"],
+    401: ["unauthenticated"],
+    404: ["not_found"],
+    500: ["internal_error"],
+  };
+  if (method !== "GET") errors[403] = ["forbidden"];
+  if (method === "POST") errors[409] = ["duplicate", "idempotency_conflict"];
+  if (method === "PATCH")
+    errors[409] = op === "editRepository" ? ["duplicate", "in_use"] : ["duplicate"];
+  if (method === "DELETE") errors[409] = ["in_use"];
+  for (const [status, codes] of Object.entries(errors))
+    responses[Number(status)] = {
+      description: codes.join(", "),
+      content: content(z.strictObject({ code: z.enum(codes) })),
+    };
+  const action = actionFor(op);
+  paths[route] ??= {};
+  const entry = paths[route];
+  entry[method.toLowerCase()] = {
+    operationId: op,
+    security: [{ session: [] }],
+    "x-roles":
+      action === "read"
+        ? ["admin", "operator", "reader"]
+        : action === "execute"
+          ? ["admin", "operator"]
+          : ["admin"],
+    parameters,
+    ...(input && { requestBody: { required: true, content: content(input) } }),
+    responses,
+  };
+}
+export const openapi = {
+  openapi: "3.1.0",
+  info: { title: "Forge", version: "1.0.0" },
+  components: {
+    securitySchemes: {
+      session: {
+        type: "apiKey",
+        in: "cookie",
+        name: "__Secure-better-auth.session_token",
+        description: "Em HTTP local usar better-auth.session_token.",
+      },
+    },
+  },
+  paths,
+};
+if (import.meta.main)
+  await Bun.write(`${import.meta.dir}/../openapi.json`, `${JSON.stringify(openapi, null, 2)}\n`);

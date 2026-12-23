@@ -8,6 +8,34 @@
       "when": 1797960678818,
       "tag": "0000_forge",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797963380344,
+      "tag": "0001_auth",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797963380602,
+      "tag": "0002_membership_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797963941433,
+      "tag": "0003_catalog",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797970945567,
+      "tag": "0004_session_history",
+      "breakpoints": true
     }
   ]
 }
