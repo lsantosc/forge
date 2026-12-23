@@ -70,6 +70,13 @@ test("LSAC37 C3 - schema", () => {
     simple,
     "/steps/0/type",
   );
+  const agent = { id: "work", type: "agent", adapter: "codex" };
+  for (const step of [
+    { ...agent, skill: "tlc-implement" },
+    { ...agent, skill: "tlc-plan", plan: "other" },
+  ]) {
+    fail(doc(step), "INVALID_SCHEMA", simple, "/steps/0/plan");
+  }
   fail(doc({ ...lint, token: "x" }), "INVALID_SCHEMA", simple);
   fail(doc({ ...lint, argv: ["bash"] }), "INVALID_SCHEMA", simple);
 });
@@ -97,7 +104,11 @@ test("LSAC37 C6 - references", () => {
   for (const text of [
     feature.replace("[discover]", "[missing]"),
     feature.replace("source: draft", "source: test"),
-    feature.replace("plan: plan", "plan: lint"),
+    feature.replace(
+      "  - {id: approve, type: approval, plan: plan, needs: [plan]}",
+      `  - {id: precheck, type: command, commandId: lint, needs: [plan]}
+  - {id: approve, type: approval, plan: precheck, needs: [precheck]}`,
+    ),
   ])
     fail(text, "INVALID_REFERENCE");
   ok(doc({ ...lint, id: "a", needs: ["lint"] }, lint), simple);
@@ -193,6 +204,21 @@ test("LSAC37 C13 - approval", () => {
     "MISSING_APPROVAL",
   );
   ok(split.replace("needs: [plan], expr", "needs: [approve], expr"));
+  const approved = split
+    .replace("needs: [plan], expr", "needs: [approve], expr")
+    .replace(
+      "fallback, type: command, commandId: lint",
+      "fallback, type: agent, adapter: codex, skill: tlc-implement, plan: plan",
+    );
+  const snapshot = ok(approved, {
+    ...context,
+    skills: { ...context.skills, fallback: context.skills.implement },
+  });
+  expect(
+    snapshot.steps
+      .filter((s) => s.type === "agent" && s.skill === "tlc-implement")
+      .map((s) => s.when?.equals),
+  ).toEqual([true, false]);
 });
 test("LSAC37 C14 - context", () => {
   for (const change of [

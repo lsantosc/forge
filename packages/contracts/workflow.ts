@@ -49,6 +49,7 @@ const step = z
     (s) =>
       s.type !== "agent" ||
       (s.skill === "tlc-implement") === (s.plan !== undefined),
+    { path: ["plan"] },
   );
 type Step = z.infer<typeof step>;
 const workflow = z.strictObject({
