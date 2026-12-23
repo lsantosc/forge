@@ -26,8 +26,9 @@ entradas compiladas. O comando direto `bun test` faz outra descoberta
 de arquivos e pode incluir experimentos.
 
 A API requer configuração e banco conforme descrito abaixo. As entradas
-`web`, `cli`, `workflow-worker` e `runner` imprimem seu identificador
-e encerram. Nenhuma dessas quatro precisa de Docker,
+`web`, `workflow-worker` e `runner` imprimem seu identificador e encerram. A
+entrada `forge` configura uma sessão local e chama a API. Nenhuma dessas
+entradas precisa de Docker,
 credenciais ou serviços ativos. O [experimento da LSAC-17](experiments/codex-app-server/README.md)
 tem instalação e testes independentes.
 
@@ -36,6 +37,24 @@ tem instalação e testes independentes.
 O job `CI / workspace` executa a sequência acima em Ubuntu 24.04 ao abrir,
 reabrir ou atualizar um PR. A primeira falha interrompe o job. No PR, liste
 os commits por finalidade e registre os comandos e resultados sem credenciais.
+
+## CLI Forge (LSAC-22)
+
+Compile com `bun run build` e use `bun apps/cli/dist/forge.js` ou o binário
+`forge` do workspace. Envie as credenciais de `init` pelo stdin para que a senha
+não apareça nos argumentos do processo:
+
+```sh
+printf '%s' '{"email":"user@example.org","password":"..."}' \
+  | bun apps/cli/dist/forge.js init --endpoint https://forge.example.org --org acme
+```
+
+`init` aceita HTTPS ou HTTP em loopback para desenvolvimento local. A sessão
+fica em `~/.config/forge/session.json`, com permissões privadas. Os comandos
+seguintes são `run PROJECT_ID TASK_ID`, `status RUN_ID`, `logs RUN_ID`,
+`approve RUN_ID APPROVAL_ID` e `cancel RUN_ID`; `--json` seleciona uma resposta
+JSON. As rotas de run do contrato LSAC-22 ainda não existem na API; essas
+operações retornam `unavailable` até a entrega das rotas pela API.
 
 ## Adapters do runner
 

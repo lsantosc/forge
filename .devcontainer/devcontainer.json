@@ -1,0 +1,7 @@
+{
+  "dockerComposeFile": "compose.yaml",
+  "service": "workspace",
+  "workspaceFolder": "/workspaces/dar-es-salaam",
+  "runServices": ["workspace", "postgres"],
+  "postCreateCommand": "bun install --frozen-lockfile"
+}
