@@ -22,7 +22,8 @@ try {
         "../../apps/api/artifacts.integration.test.ts",
         "../../apps/api/catalog.integration.test.ts",
       ]) {
-        const capture = suite.includes("artifacts.integration.test.ts");
+        const capture =
+          suite.includes("artifacts") && suite.includes("integration.test.ts");
         const result = Bun.spawnSync(
           [process.execPath, "test", `${import.meta.dir}/${suite}`, "--timeout", "30000"],
           {
