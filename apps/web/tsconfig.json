@@ -1,5 +1,18 @@
 {
   "extends": "@forge/tsconfig/base.json",
-  "compilerOptions": { "outDir": "dist" },
-  "exclude": ["dist", "node_modules", "**/*.test.ts"]
+  "compilerOptions": {
+    "allowJs": true,
+    "esModuleInterop": true,
+    "incremental": true,
+    "jsx": "preserve",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "plugins": [{ "name": "next" }],
+    "resolveJsonModule": true,
+    "target": "es2017"
+  },
+  "include": ["next-env.d.ts", ".next/types/**/*.ts", "**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules", "**/*.test.ts"]
 }
