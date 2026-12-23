@@ -376,6 +376,71 @@ await enviar("POST", path + "/tasks", { key: "L-1", title: "Revisar checkout" })
   fragmento, barra final ou sufixo .git, com host minúsculo. Dados inválidos
   retornam 400 `invalid_input`. Não envie segredos nos cadastros.
 
+## Workflows v1
+
+Depois da instalação, valide [examples/workflows/feature.yaml](examples/workflows/feature.yaml)
+e compare o snapshot completo com a referência do teste.
+
+```sh
+bun test ./packages/contracts/workflow.test.ts
+```
+
+Importe `compileWorkflow` de `@forge/contracts` após o build. Passe o texto YAML e
+um contexto confiável separado. Por exemplo, para uma etapa de comando:
+
+```ts
+const result = compileWorkflow(
+  "version: 1\nid: checks\nsteps: [{id: verify, type: command, commandId: lint}]",
+  {
+    baseSha: "b".repeat(40),
+    policy: { adapters: [], commands: ["lint"], integrations: [] },
+    skills: {},
+  },
+);
+```
+
+Use um documento YAML 1.2 com version numérica 1, id e steps não vazio.
+Não use chaves duplicadas, tags explícitas, âncoras, aliases ou merge.
+IDs seguem `^[a-z][a-z0-9_-]*$`. Cada etapa tem id único, type e uma
+lista needs de predecessores obrigatórios distintos (padrão vazio).
+A ordem no arquivo é livre. Etapas disponíveis podem executar juntas.
+
+| type | Campos e regras |
+| --- | --- |
+| agent | adapter e skill. Apenas tlc-implement exige e aceita plan, ID do artefato aprovado por um approval ancestral obrigatório. |
+| artifact | source aponta para agent ou command ancestral. |
+| approval | plan aponta para artifact ancestral produzido por tlc-plan. |
+| command | commandId do catálogo, sem texto de shell ou argumentos. |
+| integration | integrationId do catálogo, sem credenciais. |
+| parallel | Aguarda todos os needs, no mínimo dois. |
+| condition | expr estruturada. Declare pelo menos um destino para cada valor booleano. |
+
+Cada destino inclui a condição em needs e usa `when: {condition: passed, equals: true}`
+ou false. A restrição vale para descendentes. Ramos exclusivos não podem
+convergir em uma dependência obrigatória. Use `eq: [{step: lint, field: status}, completed]`
+para comparar o status de um ancestral com completed, failed ou cancelled.
+Combine expressões com all ou any (listas não vazias) e not (uma expressão).
+O compilador preserva os operandos sem executar código.
+
+Forneça baseSha completo (40 ou 64 dígitos hexadecimais minúsculos), policy
+efetiva com listas distintas de IDs públicos permitidos por categoria e skills
+com uma entrada por etapa agent, por exemplo
+`{draft: {id: "tlc-plan", sha256: "a".repeat(64)}}` (hash hexadecimal minúsculo).
+Nunca inclua segredos nos IDs. A compilação em memória não consulta Git,
+não persiste o plano e não substitui a validação da aprovação e das permissões em execução.
+
+Em sucesso, `{ok: true, snapshot}` contém o documento e o contexto congelados
+recursivamente. Chaves e conjuntos usam ordem ASCII. A ordem topológica de
+steps desempata pelo menor ID disponível. Em falha, `{ok: false, error: {code, path}}`
+aponta para a entrada por JSON Pointer (string vazia na raiz), sem texto bruto.
+
+| code | Correção |
+| --- | --- |
+| INVALID_YAML, UNSUPPORTED_VERSION, INVALID_SCHEMA | Confira o perfil YAML, a versão e os campos de cada tipo. |
+| INVALID_CONTEXT, NOT_ALLOWED | Confira a revisão, os hashes e o catálogo da política confiável. |
+| DUPLICATE_ID, INVALID_REFERENCE, CYCLE | Revise IDs, ancestrais, tipos de destino e ciclos em needs. |
+| INVALID_BRANCH, MISSING_APPROVAL | Confira os dois destinos e a aprovação obrigatória do mesmo plano. |
+
 ## Workspace Git local (LSAC-33)
 
 Use `LocalSandboxProvider` em `apps/runner/sandbox.ts` apenas em um host POSIX

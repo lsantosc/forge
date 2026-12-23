@@ -1,0 +1,20 @@
+version: 1
+id: feature
+steps:
+  - {id: discover, type: agent, adapter: codex, skill: tlc-discover}
+  - {id: draft, type: agent, adapter: codex, skill: tlc-plan, needs: [discover]}
+  - {id: plan, type: artifact, source: draft, needs: [draft]}
+  - {id: approve, type: approval, plan: plan, needs: [plan]}
+  - {id: implement, type: agent, adapter: codex, skill: tlc-implement, plan: plan, needs: [approve]}
+  - {id: test, type: command, commandId: test, needs: [implement]}
+  - {id: lint, type: command, commandId: lint, needs: [implement]}
+  - {id: join, type: parallel, needs: [test, lint]}
+  - id: passed
+    type: condition
+    needs: [join]
+    expr:
+      all:
+        - eq: [{step: lint, field: status}, completed]
+        - eq: [{step: test, field: status}, completed]
+  - {id: publish, type: integration, integrationId: github, needs: [passed], when: {condition: passed, equals: true}}
+  - {id: report, type: artifact, source: test, needs: [passed], when: {condition: passed, equals: false}}

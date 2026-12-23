@@ -8,7 +8,7 @@ export const appName = z.enum([
   "runner",
 ]);
 
-export const adapterId = z.string().regex(/\S/);
+export { adapterId } from "./adapter-id.js";
 export const capabilities = z.array(
   z.enum(["approval", "interrupt", "resume"]),
 );
@@ -44,6 +44,8 @@ export interface AgentAdapter {
 }
 
 export * from "./catalog.js";
+
+export { compileWorkflow, type WorkflowSnapshot } from "./workflow.js";
 
 export const sandboxRequest = z
   .object({
