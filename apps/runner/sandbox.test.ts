@@ -110,6 +110,8 @@ test("C3 - pin older commit", async () => {
   expect(git(cwd(), "branch", "--show-current")).toBe(a.branch);
 });
 test("C4 - reject invalid bases", async () => {
+  const { baseSha: omitted, ...missing } = req;
+  await expect(p.provision(missing as SandboxRequest)).rejects.toThrow("invalid_base");
   for (const baseSha of [
     "",
     req.baseSha.slice(0, 8),
@@ -122,6 +124,10 @@ test("C5 - attempts", async () => {
   const b = { ...req, attemptId: id() };
   for (const r of [req, b])
     expect((await p.provision(r)).branch).toBe(`forge/${r.stepId}/${r.attemptId}`);
+  for (const r of [req, b]) {
+    expect(git(cwd(r), "branch", "--show-current")).toBe(`forge/${r.stepId}/${r.attemptId}`);
+    expect(git(cwd(r), "rev-parse", "HEAD")).toBe(req.baseSha);
+  }
 });
 test("C6 - exclusive manifest", async () => {
   const results = await Promise.allSettled([p.provision(req), provider().provision(req)]);
@@ -144,6 +150,19 @@ test("C7 - reject before Git", async () => {
     `${url}.evil`,
   ])
     await expect(p.provision({ ...req, canonicalUrl })).rejects.toThrow("invalid_origin");
+  for (const canonicalUrl of [
+    "https://user:secret@git.example/team/repo",
+    "https://git.example/team/repo?token=secret",
+    "file:///tmp/repo",
+  ]) {
+    const badConfig = new LocalSandboxProvider({
+      root,
+      trusted: true,
+      origins: [canonicalUrl],
+      gitPath: `${dir}/git`,
+    });
+    await expect(badConfig.provision({ ...req, canonicalUrl })).rejects.toThrow("invalid_origin");
+  }
   expect(existsSync(`${dir}/called`)).toBe(false);
 });
 test("C8 - operator trust", async () => {
@@ -223,6 +242,8 @@ test("C15 - busy", async () => {
   const { handle } = await p.provision(req);
   const running = p.exec(handle, ["sleep", "0.1"]);
   await expect(p.destroy(handle)).rejects.toThrow("workspace_busy");
+  await expect(p.checkpoint(handle)).rejects.toThrow("workspace_busy");
+  await expect(p.exec(handle, ["true"])).rejects.toThrow("workspace_busy");
   expect(await running).toEqual({ exitCode: 0 });
   await p.destroy(handle);
 });
@@ -270,16 +291,14 @@ test("C20 - retry permission failure", async () => {
   const b = { ...req, attemptId: id() };
   await p.provision(b);
   chmodSync(`${root}/work`, 0o500);
-  try {
-    await expect(p.destroy(handle)).rejects.toMatchObject({
-      message: "cleanup_failed",
-      attemptId: req.attemptId,
-      handle,
-    });
-  } finally {
-    chmodSync(`${root}/work`, 0o700);
-  }
-  await p.destroy(handle);
+  const error = await p
+    .destroy(handle)
+    .catch((error) => error)
+    .finally(() => chmodSync(`${root}/work`, 0o700));
+  expect(error.message).toBe("cleanup_failed");
+  expect(error.attemptId).toBe(req.attemptId);
+  expect(error.handle).toBe(handle);
+  await p.destroy(error.handle);
   expect(existsSync(workspace())).toBe(false);
   expect(readFileSync(`${cwd(b)}/file`, "utf8")).toBe("base");
 });
@@ -343,4 +362,16 @@ test("suppresses child and Git diagnostics on both output streams", () => {
   expect(probe.exitCode).toBe(0);
   expect(probe.stdout.toString().trim()).toEqual('{"exitCode":0}');
   expect(probe.stderr.toString()).toBe("");
+});
+
+test("audit permission failure exposes only a stable code", async () => {
+  const { handle } = await p.provision(req);
+  await p.destroy(handle);
+  const audit = `${root}/audit/${req.organizationId}`;
+  chmodSync(audit, 0);
+  try {
+    await expect(p.provision({ ...req, attemptId: id() })).rejects.toThrow(/^audit_failed$/);
+  } finally {
+    chmodSync(audit, 0o700);
+  }
 });

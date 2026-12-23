@@ -27,22 +27,37 @@ interface Options {
 function fail(code: string): never {
   throw new Error(code);
 }
-function directory(path: string) {
-  const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  if (!stats) return;
-  if (!stats.isDirectory() || realpathSync(path) !== path) fail("unsafe_path");
-  return { path, identity: `${stats.dev}:${stats.ino}` };
+function inspect(path: string, error = "unsafe_path") {
+  try {
+    const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!stats) return;
+    return { stats, canonical: stats.isDirectory() && realpathSync(path) === path };
+  } catch {
+    fail(error);
+  }
+}
+function directory(path: string, error = "unsafe_path") {
+  const item = inspect(path, error);
+  if (!item) return;
+  const { stats, canonical } = item;
+  if (!canonical) fail("unsafe_path");
+  return {
+    path,
+    uid: Number(stats.uid),
+    mode: Number(stats.mode),
+    identity: `${stats.dev}:${stats.ino}`,
+  };
 }
 type Directory = NonNullable<ReturnType<typeof directory>>;
-function privateDir(path: string): Directory {
+function privateDir(path: string, error = "unsafe_path"): Directory {
   try {
     mkdirSync(path, { mode: 0o700 });
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") fail("unsafe_path");
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") fail(error);
   }
-  const dir = directory(path);
-  const stat = lstatSync(path);
-  if (!dir || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) fail("unsafe_path");
+  const dir = directory(path, error);
+  if (!dir || dir.uid !== process.getuid?.() || (dir.mode & 0o077) !== 0) fail("unsafe_path");
+  if ((dir.mode & 0o700) !== 0o700) fail(error);
   return dir;
 }
 function verify(dir: Directory) {
@@ -144,9 +159,9 @@ export class LocalSandboxProvider implements SandboxProvider {
     verify(this.root);
     verify(this.work);
     verify(this.audit);
-    const audit = privateDir(`${this.audit.path}/${organizationId}`);
+    const audit = privateDir(`${this.audit.path}/${organizationId}`, "audit_failed");
     const manifest = `${audit.path}/${attemptId}.json`;
-    if (lstatSync(manifest, { throwIfNoEntry: false })) fail("attempt_exists");
+    if (inspect(manifest, "audit_failed")) fail("attempt_exists");
     const path = `${this.work.path}/${attemptId}`;
     try {
       mkdirSync(path, { mode: 0o700 });
@@ -263,7 +278,7 @@ export class LocalSandboxProvider implements SandboxProvider {
     try {
       verify(this.root);
       verify(this.work);
-      if (directory(r.dir.path)) {
+      if (directory(r.dir.path, "cleanup_failed")) {
         verify(r.dir);
         rmSync(r.dir.path, { recursive: true });
       }
