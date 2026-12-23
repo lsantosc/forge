@@ -27,9 +27,9 @@ de arquivos e pode incluir experimentos.
 
 A API requer configuração e banco conforme descrito abaixo. As entradas
 `web`, `workflow-worker` e `runner` imprimem seu identificador e encerram. A
-entrada `forge` configura uma sessão local e chama a API. Nenhuma dessas
-entradas precisa de Docker,
-credenciais ou serviços ativos. O [experimento da LSAC-17](experiments/codex-app-server/README.md)
+entrada `forge` configura uma sessão local e chama a API; seus comandos exigem
+um endpoint alcançável e autenticação. A CLI não requer serviços locais. O
+[experimento da LSAC-17](experiments/codex-app-server/README.md)
 tem instalação e testes independentes.
 
 ## Pull requests

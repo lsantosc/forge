@@ -123,6 +123,10 @@ test("reports unauthenticated and forbidden responses", async () => {
   const denied = await invoke(forbidden.home, ["status", runId]);
   expect(denied.exitCode).toBe(3);
   expect(denied.stderr.toString()).toContain("forbidden");
+  const deniedInit = await environment(() => json({ code: "forbidden" }, 403));
+  const initResult = await invoke(deniedInit.home, ["init", "--endpoint", deniedInit.endpoint, "--org", "forge"], JSON.stringify({ email: "user@example.test", password: "mock-password" }));
+  expect(initResult.exitCode).toBe(3);
+  expect(initResult.stderr.toString()).toContain("forbidden");
 });
 
 test("redacts server-echoed credentials from both output streams", async () => {
@@ -149,7 +153,7 @@ test("run uses the default repository and rejects a missing default before POST"
   expect(result.exitCode).toBe(0);
   expect(result.stdout.toString()).toBe(`${runId} queued\n`);
   expect(requestBody).toEqual({ repositoryId, workflow: "default" });
-  expect(key).toMatch(/^[0-9a-f-]{36}$/);
+  expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   expect(postCount).toBe(1);
   let missingPosts = 0;
   const missing = await initialized((request) => {
@@ -164,52 +168,84 @@ test("run uses the default repository and rejects a missing default before POST"
 
 test("status prints the validated run response", async () => {
   let status = "queued";
-  const context = await initialized(() => json({ id: runId, status }));
+  let responseId = runId;
+  let path = "";
+  const context = await initialized((request) => {
+    path = new URL(request.url).pathname;
+    return json({ id: responseId, status });
+  });
   for (status of ["queued", "running", "awaiting_approval", "succeeded", "failed", "cancelled"]) {
     const result = await invoke(context.home, ["status", runId]);
     expect(result.stdout.toString()).toBe(`${runId} ${status}\n`);
+    expect(path).toBe(`/api/organizations/forge/runs/${runId}`);
   }
+  responseId = "invalid-id";
+  const invalid = await invoke(context.home, ["status", runId]);
+  expect(invalid.exitCode).toBe(5);
+  expect(invalid.stdout.toString()).toBe("");
 });
 
 test("logs prints sorted lines and handles an empty list", async () => {
   let items = [{ sequence: 2, text: "second" }, { sequence: 1, text: "first" }];
-  const context = await initialized(() => json({ items }));
+  let path = "";
+  const context = await initialized((request) => {
+    path = new URL(request.url).pathname;
+    return json({ items });
+  });
   const result = await invoke(context.home, ["logs", runId]);
+  expect(path).toBe(`/api/organizations/forge/runs/${runId}/logs`);
   expect(result.stdout.toString()).toBe("first\nsecond\n");
   items = [];
   const empty = await invoke(context.home, ["logs", runId]);
   expect(empty.stdout.toString()).toBe("");
+  items = [{ sequence: 1, text: 42 as unknown as string }];
+  const invalid = await invoke(context.home, ["logs", runId]);
+  expect(invalid.exitCode).toBe(5);
+  expect(invalid.stdout.toString()).toBe("");
 });
 
 test("approve posts the approval and prints the response", async () => {
   let path = "";
   let method = "";
   let body: unknown;
+  let responseId = runId;
   const context = await initialized(async (request) => {
     path = new URL(request.url).pathname;
     method = request.method;
     body = await request.json();
-    return json({ id: runId, status: "succeeded" });
+    return json({ id: responseId, status: "succeeded" });
   });
   const result = await invoke(context.home, ["approve", runId, approvalId]);
-  expect(path).toContain(`/runs/${runId}/approvals/${approvalId}/approve`);
+  expect(path).toBe(`/api/organizations/forge/runs/${runId}/approvals/${approvalId}/approve`);
   expect(method).toBe("POST");
   expect(body).toEqual({});
   expect(result.stdout.toString()).toBe(`${runId} succeeded\n`);
+  responseId = "invalid-id";
+  const invalid = await invoke(context.home, ["approve", runId, approvalId]);
+  expect(invalid.exitCode).toBe(5);
+  expect(invalid.stdout.toString()).toBe("");
 });
 
 test("cancel prints the response", async () => {
   let method = "";
+  let path = "";
   let body: unknown;
+  let responseId = runId;
   const context = await initialized(async (request) => {
     method = request.method;
+    path = new URL(request.url).pathname;
     body = await request.json();
-    return json({ id: runId, status: "cancelled" });
+    return json({ id: responseId, status: "cancelled" });
   });
   const result = await invoke(context.home, ["cancel", runId]);
   expect(result.stdout.toString()).toBe(`${runId} cancelled\n`);
   expect(method).toBe("POST");
+  expect(path).toBe(`/api/organizations/forge/runs/${runId}/cancel`);
   expect(body).toEqual({});
+  responseId = "invalid-id";
+  const invalid = await invoke(context.home, ["cancel", runId]);
+  expect(invalid.exitCode).toBe(5);
+  expect(invalid.stdout.toString()).toBe("");
 });
 
 test("emits JSON and maps API errors to stable exit codes", async () => {

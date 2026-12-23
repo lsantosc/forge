@@ -212,11 +212,13 @@ async function execute(args: ReturnType<typeof argumentsFor>) {
     } catch {
       fail("unavailable", 5);
     }
-    const { cookie, expiresAt } = cookieFrom(response!, args.endpoint);
     if (response!.status === 401) fail("unauthenticated", 3);
     if (response!.status === 403) fail("forbidden", 3);
     if (response!.status === 429) fail("rate_limited", 5);
-    if (!response!.ok) fail(response!.status >= 500 ? "unavailable" : "unauthenticated", response!.status >= 500 ? 5 : 3);
+    if (response!.status >= 500 || response!.status === 404 || response!.status >= 300 && response!.status < 400)
+      fail("unavailable", 5);
+    if (!response!.ok) fail("unauthenticated", 3);
+    const { cookie, expiresAt } = cookieFrom(response!, args.endpoint);
     await writeProfile({ endpoint: args.endpoint, org: args.org, cookie, expiresAt });
     return args.json ? { org: args.org } : args.org;
   }
