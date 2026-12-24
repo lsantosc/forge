@@ -1,5 +1,5 @@
 {
   "extends": "@forge/tsconfig/base.json",
-  "compilerOptions": { "outDir": "dist" },
+  "compilerOptions": { "outDir": "dist", "types": ["bun"] },
   "exclude": ["dist", "node_modules", "**/*.test.ts"]
 }
