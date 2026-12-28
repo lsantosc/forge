@@ -531,3 +531,54 @@ antes de repetir. O provider não recupera handles após reinício.
 Após o build, rode `bun test ./apps/runner/sandbox.test.ts` como usuário
 sem privilégios. Os testes usam Git real com transporte substituído por
 uma origem temporária, sem conexão externa.
+
+## Importar issues do Linear (LSAC-46)
+
+Com PostgreSQL 17, aplique `bun run db:migrate` antes de ativar a nova API.
+O operador da plataforma confirma a titularidade do workspace e provisiona
+uma API Key de leitura exclusiva da organização, limitada às equipes autorizadas.
+Todos os membros do projeto poderão ler os textos importados, mesmo sem conta
+no Linear. Verifique essa permissão antes de mapear um projeto.
+
+Injete o valor somente no servidor da API como `FORGE_LINEAR_ACME` a partir do
+gerenciador de segredos. O banco guarda apenas o sufixo de `FORGE_LINEAR_`
+(letras maiúsculas, dígitos e sublinhado). Não envie a chave em requests do
+Forge, linhas de comando, logs, artefatos ou configurações do runner. Autorize
+saída HTTPS para `api.linear.app/graphql`. Exemplo de provisionamento com
+UUIDs fictícios, substituídos pelos IDs da organização Forge e do workspace Linear.
+
+```sql
+INSERT INTO forge.linear_connections (organization_id, workspace_id, secret_ref)
+VALUES ('11111111-1111-4111-8111-111111111111',
+        '22222222-2222-4222-8222-222222222222', 'ACME');
+```
+
+Rotação — injete a chave nova em `FORGE_LINEAR_ACME_V2`, reinicie as instâncias
+da API, atualize apenas o `secret_ref` dessa organização para `ACME_V2`, valide
+o vínculo por PUT e revogue a chave anterior. Não reutilize uma conexão para
+um workspace diferente.
+
+As rotas abaixo são relativas a `/api/organizations/:slug/projects/:projectId`.
+Use a sessão do Forge e o Origin configurado nas mutações. Envie corpos
+JSON com Content-Type application/json. Consulte também [OpenAPI](apps/api/openapi.json).
+
+| Operação | Papel | Resultado |
+| --- | --- | --- |
+| PUT /linear com `{"linearProjectId":"33333333-3333-4333-8333-333333333333"}` | admin | 204 vincula ou substitui o projeto após conferir o workspace |
+| POST /linear/imports com `{"issueId":"LSAC-46"}` ou UUID | admin ou operator | 201 cria Task, 200 devolve a existente sem atualizar os campos locais nem os comentários |
+| GET /tasks/:taskId/linear/comments?limit=20 | qualquer membro | 200 devolve items por data UTC e UUID. Passe nextCursor em after até obter null. Limite de 1 a 100 |
+| DELETE /linear | admin | 204 impede novas importações e preserva o histórico |
+
+O POST usa o UUID da issue por projeto Forge, sem Idempotency-Key. Um erro
+não grava parte da importação. Trate os textos como conteúdo não confiável.
+Em 409, confira a conexão e o vínculo (`linear_not_configured`), revalide o
+projeto antes de repetir (`mapping_changed`) ou resolva a colisão de chave
+local (`duplicate`). Em 404, confira acesso, organização e projeto exato.
+Em 502 (`linear_error`), confira a chave e a resposta do provedor sem registrar
+o payload. Em 503 (`linear_unavailable`), confira a referência e aguarde antes
+de repetir em caso de limite, indisponibilidade ou timeout de 15 segundos.
+
+Reversão — volte à versão anterior da aplicação mantendo a migração aditiva.
+Só remova tabelas e colunas vazias ou após exportação e reconciliação.
+Para reproduzir os testes, configure TEST_DATABASE_URL conforme a seção
+de PostgreSQL e execute `bun run test:db`. O Linear é simulado.

@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import type { LinearFetch } from "./linear.js";
 import { mountCatalog } from "./catalog-http.js";
 import { authorization } from "./authorization.js";
 import { mountArtifacts } from "./artifacts-http.js";
@@ -20,6 +21,7 @@ const allowed = new Set([
 export async function createApi(
   env: NodeJS.ProcessEnv,
   artifactObjects: ArtifactObjects = s3Artifacts(env),
+  linearFetch: LinearFetch = fetch,
 ) {
   const { config, db, sql } = connect(env);
   const auth = identity(config, db);
@@ -41,7 +43,7 @@ export async function createApi(
     return handler(req, res);
   });
   const authorize = authorization(auth, db, config.BETTER_AUTH_URL);
-  mountCatalog(app, authorize);
+  mountCatalog(app, authorize, env, linearFetch);
   mountArtifacts(app, authorize, new ArtifactService(db, artifactObjects));
   return {
     app,
