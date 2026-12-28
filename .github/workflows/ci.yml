@@ -19,6 +19,9 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
       - run: bun run lint
+      - name: Install Chromium for web tests
+        working-directory: apps/web
+        run: bun run playwright install --with-deps chromium
       - run: bun run test
 
   database:

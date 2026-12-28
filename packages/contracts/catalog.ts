@@ -32,7 +32,7 @@ const configuration = z.strictObject({ defaultRepositoryId: uuid.nullable() });
 const Project = project.extend({ id: uuid });
 const Repository = repository.extend({ id: uuid });
 const Task = task.required().extend({ id: uuid, projectId: uuid });
-const list = (schema: z.ZodType) =>
+const list = <Schema extends z.ZodType>(schema: Schema) =>
   z.strictObject({ items: z.array(schema), nextCursor: uuid.nullable() });
 const p = "/projects/:projectId",
   r = "/repositories/:repositoryId",
