@@ -10,15 +10,14 @@ let browser: Browser;
 let web: Subprocess;
 let api: ReturnType<typeof Bun.serve>;
 let webOrigin: string;
-let availableRuns: "missing" | "empty" | "data" = "missing";
+let availableRuns: "unavailable" | "missing" | "empty" | "data" = "missing";
 let delayAlpha = false;
 let longTaskKey = false;
 let rejectLogin = false;
 const signInRequests: Array<{ email: string; password: string }> = [];
 let pendingList: { path: string; response: Promise<void> } | undefined;
 const delayedPaths = new Set<string>();
-let failTasks = 0;
-let failRuns = 0;
+let tasksUnavailable = false;
 const calls = new Map<string, number>();
 const expect = baseExpect.configure({ timeout: 15_000 });
 jest.setTimeout(120_000);
@@ -84,10 +83,7 @@ async function handleApi(request: Request) {
   if (path === `projects/${projectId}`) return json(project());
   if (path === `projects/${projectId}/tasks`) {
     if (delayedPaths.has(path)) await new Promise((resolve) => setTimeout(resolve, 300));
-    if (failTasks > 0) {
-      failTasks -= 1;
-      return json({ code: "unavailable" }, 503);
-    }
+    if (tasksUnavailable) return json({ code: "unavailable" }, 503);
     const taskCount = slug === "many" ? 21 : slug === "exact20" ? 20 : slug === "many41" ? 41 : 0;
     const all = slug === "empty" ? [] : taskCount ? Array.from({ length: taskCount }, (_, index) => ({ ...task(`TASK-${index + 1}`), id: uuid(index + 101) })) : [task(longTaskKey ? "K".repeat(200) : "OPS-1")];
     const limit = Number(url.searchParams.get("limit") ?? 20);
@@ -100,10 +96,7 @@ async function handleApi(request: Request) {
   if (path === `projects/${projectId}/configuration`) return json({ defaultRepositoryId: slug === "configured" ? repositoryId : null });
   if (path === `projects/${projectId}/tasks/${taskId}/runs`) {
     if (delayedPaths.has(path)) await new Promise((resolve) => setTimeout(resolve, 300));
-    if (failRuns > 0) {
-      failRuns -= 1;
-      return json({ code: "unavailable" }, 503);
-    }
+    if (availableRuns === "unavailable") return json({ code: "unavailable" }, 503);
     if (availableRuns === "missing") return json({ code: "not_found" }, 404);
     const items = availableRuns === "data" ? runItems : [];
     const after = url.searchParams.get("after");
@@ -174,8 +167,7 @@ beforeEach(() => {
   longTaskKey = false;
   rejectLogin = false;
   delayedPaths.clear();
-  failTasks = 0;
-  failRuns = 0;
+  tasksUnavailable = false;
   signInRequests.length = 0;
   calls.clear();
 });
@@ -324,16 +316,20 @@ test("C8 - null cursor hides load more", async () => {
 });
 
 test("C9 - retry reloads only the failed list", async () => {
-  failTasks = 2;
+  tasksUnavailable = true;
   const page = await browser.newPage();
   await page.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
   await page.goto(`${webOrigin}/acme/projects/${projectId}`);
   await expect(page.locator('p[role="alert"]')).toContainText("tarefas");
   const projectReads = calls.get(`GET /api/organizations/acme/projects/${projectId}`) ?? 0;
+  const tasksKey = `GET /api/organizations/acme/projects/${projectId}/tasks`;
+  const listReads = calls.get(tasksKey) ?? 0;
+  tasksUnavailable = false;
   await page.getByRole("button", { name: "Tentar novamente" }).click();
   await expect(page.getByRole("link", { name: "OPS-1" })).toBeVisible();
   expect(calls.get(`GET /api/organizations/acme/projects/${projectId}`) ?? 0).toBe(projectReads);
-  failRuns = 1;
+  expect(calls.get(tasksKey) ?? 0).toBeGreaterThan(listReads);
+  availableRuns = "unavailable";
   await page.goto(`${webOrigin}/acme/projects/${projectId}/tasks/${taskId}`);
   await expect(page.getByText("Execuções indisponíveis.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Tarefa OPS-1" })).toBeVisible();
@@ -463,7 +459,7 @@ test("C17 - no run write is sent without runs endpoint", async () => {
 });
 
 test("C18 - no run write is sent while endpoint is unavailable", async () => {
-  failRuns = 2;
+  availableRuns = "unavailable";
   const page = await browser.newPage();
   await page.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
   await page.goto(`${webOrigin}/acme/projects/${projectId}/tasks/${taskId}`);
