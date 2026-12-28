@@ -230,3 +230,22 @@ test("LSAC36 C12 passed", async () => {
 			.status,
 	).toBe("removed");
 });
+
+test("LSAC40 C14 - private TLC retention and links", async () => {
+	const now = Date.now();
+	const { service, objects, input } = setup(now);
+	const artifact = await service.put(
+		input({ kind: "report", key: "tlc/v1/" + uuid() + "/manifest.json" }),
+	);
+	const [row] =
+		await db`select expires_at from forge.artifacts where id=${artifact.id}`;
+	expect(new Date(row.expires_at).getTime()).toBe(now + 30 * 86400000);
+	await expect(
+		service.read(otherOrganizationId, artifact.id),
+	).rejects.toMatchObject({ code: "not_found" });
+	expect(objects.ttl).toHaveLength(0);
+	await service.read(organizationId, artifact.id);
+	await db`update forge.artifacts set expires_at=${new Date(now + 17000)} where id=${artifact.id}`;
+	await service.read(organizationId, artifact.id);
+	expect(objects.ttl).toEqual([300, 17]);
+});

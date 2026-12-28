@@ -280,11 +280,33 @@ function canonical(value: unknown): unknown {
 export function compileWorkflow(
   yamlText: string,
   input: unknown,
+  registry?: () => (id: string) => string | undefined,
 ):
   | { ok: true; snapshot: WorkflowSnapshot }
   | { ok: false; error: { code: Code; path: string } } {
   try {
     const doc = validate(workflow, read(yamlText), "INVALID_SCHEMA");
+    if (registry) {
+      const base = validate(
+        context.omit({ skills: true }),
+        input,
+        "INVALID_CONTEXT",
+      );
+      try {
+        const resolve = registry();
+        const skills = Object.fromEntries(
+          doc.steps.flatMap((step) => {
+            if (step.type !== "agent") return [];
+            const sha256 = resolve(step.skill);
+            if (!sha256) throw Error();
+            return [[step.id, { id: step.skill, sha256 }]];
+          }),
+        );
+        input = { ...base, skills };
+      } catch {
+        throw new Diagnostic("INVALID_CONTEXT", "/skills");
+      }
+    }
     const ctx = validate(context, input, "INVALID_CONTEXT");
     for (const list of Object.values(ctx.policy)) list.sort();
     const steps = checkGraph(doc.steps, ctx);
