@@ -293,6 +293,8 @@ function hook(
   });
 }
 test("LSAC44 hooks", async () => {
+  approve(await pending());
+  expect(await grants()).toHaveLength(2);
   const id = crypto.randomUUID(),
     body = payload("removed");
   expect((await hook(body + " ", id, secret, body)).status).toBe(401);
