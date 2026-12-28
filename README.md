@@ -531,3 +531,49 @@ antes de repetir. O provider não recupera handles após reinício.
 Após o build, rode `bun test ./apps/runner/sandbox.test.ts` como usuário
 sem privilégios. Os testes usam Git real com transporte substituído por
 uma origem temporária, sem conexão externa.
+
+### Executar o exemplo TLC (LSAC-40)
+
+Na raiz, use Bun 1.4.0, Git e Python 3.10+.
+
+```sh
+bun install --frozen-lockfile
+bun run build
+bun test ./apps/runner/tlc.test.ts
+```
+
+A suíte compila `examples/workflows/feature.yaml`, usa sessões controladas e
+repos Git temporários nas três fases, inclusive uma cópia adulterada do catálogo.
+Para provar retenção e acesso, execute `bun run test:db` com TEST_DATABASE_URL
+apontando ao PostgreSQL 17 de testes com permissão de criar bancos.
+
+Distribua o diretório `tlc/` junto com o runner. As cópias de Tech Leads Club
+(CC-BY-4.0) são tlc-discover 0.8.0, tlc-plan 1.1.1 e tlc-implement 1.2.0.
+Ao atualizar, revise instruções, licença, referências e scripts. Atualize em
+`apps/runner/skills.ts` o SHA-256 de JSON compacto UTF-8 dos pares
+[caminho POSIX relativo, SHA-256 hex minúsculo dos bytes], ordenados por
+caminho em bytes UTF-8. Não escreva caches Python nesses diretórios.
+Use `compileTlc` para resolver os pacotes. INVALID_CONTEXT rejeita o catálogo
+inválido e SKILL_MISMATCH impede usar outro pacote após a compilação.
+
+O ponto de entrada interno `executeTlc` em `apps/runner/publication.ts` recebe
+snapshot confiável, tentativa, host e ArtifactService. LSAC-38/39/48 devem
+fornecer autorização atual por tentativa, aprovação vinculada ao hash do
+plano e à base, e sandbox que aplique as regras e desative descoberta automática.
+A política prevalece sobre a skill, AGENTS.md opcional da raiz no baseSha,
+tarefa e entradas autorizadas. CONTEXT_DENIED impede acesso fora do escopo.
+O host deve montar o pacote verificado somente para leitura, isolar saídas
+por tentativa, cessar escritas ao encerrar a sessão e manter o repositório
+Git durável fora do alcance do agente. Não habilitar agentes reais sem esses controles.
+
+O agente responde com `{"question":"..."}` para pausar discovery ou plan.
+A orquestração recebe pending, pergunta e manifestId. Para consultar uma
+tentativa use o ID pelo acesso privado de artefatos. O report
+`tlc/v1/<attemptId>/manifest.json` referencia os documentos e commitSha.
+Os links duram até 300 segundos e os objetos 30 dias. Os documentos no Git
+seguem as permissões e retenção do repositório. Só autorize publicação na
+branch da tarefa se os leitores puderem acessar esses documentos.
+INVALID_OUTPUT indica evidência inválida. Em PUBLICATION_FAILED, retome
+`publishTlc` com o mesmo resultado e workspace selado. O trailer Forge-Attempt,
+o pai e a árvore inteira identificam o replay. Para conteúdo divergente
+ou avanço concorrente da branch, reconcilie o HEAD e use nova tentativa.
