@@ -95,7 +95,7 @@ function agents(repo: string, base: string) {
 	const entry = git(repo, ["ls-tree", base, "--", "AGENTS.md"]);
 	if (!entry) return "";
 	if (!/^100(644|755) blob /.test(entry)) denied();
-	return clean(git(repo, ["cat-file", "blob", base + ":AGENTS.md"]));
+	return clean(git(repo, ["cat-file", "blob", `${base}:AGENTS.md`]));
 }
 export function authorize(a: Attempt, h: Host) {
 	const g = h.grant;
@@ -138,7 +138,7 @@ export function authorize(a: Attempt, h: Host) {
 export async function runAgent(a: Attempt, h: Host) {
 	const { g, step } = authorize(a, h);
 	const pin = a.snapshot.skills[step.id];
-	let skill;
+	let skill: ReturnType<typeof loadSkills>[number] | undefined;
 	try {
 		skill = loadSkills().find((s) => s.id === step.skill);
 	} catch {

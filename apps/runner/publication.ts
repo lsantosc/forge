@@ -31,7 +31,7 @@ function read(root: string, path: string) {
 	let file = root;
 	for (const part of path.split("/")) {
 		if (!lstatSync(file).isDirectory()) throw Error("CONTEXT_DENIED");
-		file += "/" + part;
+		file += `/${part}`;
 		if (!lstatSync(file, { throwIfNoEntry: false })) return;
 	}
 	const stat = lstatSync(file);
@@ -40,20 +40,20 @@ function read(root: string, path: string) {
 }
 
 function validate(id: string, feature: string, docs: Document[]) {
-	const dir = mkdtempSync(tmpdir() + "/forge-check-");
+	const dir = mkdtempSync(`${tmpdir()}/forge-check-`);
 	try {
 		const skill = loadSkills().find((s) => s.id === id)!;
 		const script =
 			id === "tlc-plan" ? "validate_plan" : "validate_verification";
 		for (const [path, text] of skill.files) {
 			if (path.startsWith("scripts/") && path.endsWith(".py"))
-				writeFileSync(dir + "/" + path.slice(8), text);
+				writeFileSync(`${dir}/${path.slice(8)}`, text);
 		}
 		for (const doc of docs) {
-			mkdirSync(dirname(dir + "/" + doc.path), { recursive: true });
-			writeFileSync(dir + "/" + doc.path, doc.bytes);
+			mkdirSync(dirname(`${dir}/${doc.path}`), { recursive: true });
+			writeFileSync(`${dir}/${doc.path}`, doc.bytes);
 		}
-		execFileSync("python3", ["-B", script + ".py", "--root", dir, feature], {
+		execFileSync("python3", ["-B", `${script}.py`, "--root", dir, feature], {
 			cwd: dir,
 			env: { PATH: process.env.PATH },
 			stdio: "pipe",
@@ -73,7 +73,7 @@ function collect(
 	approvedHash?: string,
 ) {
 	const docs: Document[] = [];
-	const prefix = ".specs/features/" + feature + "/";
+	const prefix = `.specs/features/${feature}/`;
 	function include(path: string, optional = false) {
 		const bytes = read(root, path);
 		if (!bytes) {
@@ -83,26 +83,26 @@ function collect(
 		docs.push({ path, kind: "report", bytes });
 	}
 	if (skill.id === "tlc-discover") {
-		include(".design/" + feature + ".md", !!question);
+		include(`.design/${feature}.md`, !!question);
 		if (!question && !/^## Verdict\s*\n(?!#)\S/m.test(docs[0].bytes.toString()))
 			invalid();
 	} else if (skill.id === "tlc-plan") {
-		include(prefix + "plan.md", !!question);
+		include(`${prefix}plan.md`, !!question);
 		if (docs.length && validate(skill.id, feature, docs)) docs[0].kind = "plan";
 		else if (!question) invalid();
 	} else {
 		if (question) invalid();
 		for (const file of ["checks.md", "proofs.md", "verification.md"])
 			include(prefix + file);
-		include(prefix + "screens.md", true);
-		const plan = read(root, prefix + "plan.md");
+		include(`${prefix}screens.md`, true);
+		const plan = read(root, `${prefix}plan.md`);
 		if (
 			!plan ||
 			sha(plan) !== approvedHash ||
 			!/^\*\*Verdict\*\*: PASS[ \t]*$/m.test(docs[2].bytes.toString()) ||
 			!validate(skill.id, feature, [
 				...docs,
-				{ path: prefix + "plan.md", kind: "plan", bytes: plan },
+				{ path: `${prefix}plan.md`, kind: "plan", bytes: plan },
 			])
 		)
 			invalid();
@@ -111,13 +111,13 @@ function collect(
 }
 
 function commit(a: Attempt, repo: string, docs: Document[]) {
-	const dir = mkdtempSync(tmpdir() + "/forge-index-");
+	const dir = mkdtempSync(`${tmpdir()}/forge-index-`);
 	const run = (args: string[], input?: Buffer) =>
-		git(repo, args, dir + "/index", input).trim();
+		git(repo, args, `${dir}/index`, input).trim();
 	try {
-		const ref = "refs/heads/" + a.branch;
+		const ref = `refs/heads/${a.branch}`;
 		run(["check-ref-format", ref]);
-		const trailer = "Forge-Attempt: " + a.attemptId;
+		const trailer = `Forge-Attempt: ${a.attemptId}`;
 		const parent = a.expectedHead;
 		run(["read-tree", parent]);
 		for (const { path, bytes } of docs) {
@@ -134,9 +134,9 @@ function commit(a: Attempt, repo: string, docs: Document[]) {
 				"--first-parent",
 				"-1",
 				"--fixed-strings",
-				"--grep=" + trailer,
+				`--grep=${trailer}`,
 				"--format=%H",
-				parent + ".." + head,
+				`${parent}..${head}`,
 			]);
 			if (
 				!candidate ||
@@ -158,7 +158,7 @@ function commit(a: Attempt, repo: string, docs: Document[]) {
 			"-p",
 			parent,
 			"-m",
-			"docs(tlc): record " + a.feature,
+			`docs(tlc): record ${a.feature}`,
 			"-m",
 			trailer,
 		]);
@@ -205,7 +205,7 @@ export async function publishTlc(
 			runId,
 			stepId,
 			kind,
-			key: "tlc/v1/" + attemptId + "/" + path,
+			key: `tlc/v1/${attemptId}/${path}`,
 			bytes,
 		});
 		if (record.sha256 !== sha(bytes)) throw Error();

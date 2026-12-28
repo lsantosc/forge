@@ -30,13 +30,13 @@ export function loadSkills(root = bundled) {
 				if (!lstatSync(path).isDirectory()) throw Error();
 				for (const entry of readdirSync(path, { withFileTypes: true })) {
 					const key = prefix + entry.name;
-					const file = path + "/" + entry.name;
-					if (entry.isDirectory()) visit(file, key + "/");
+					const file = `${path}/${entry.name}`;
+					if (entry.isDirectory()) visit(file, `${key}/`);
 					else if (entry.isFile()) files.set(key, readFileSync(file, "utf8"));
 					else throw Error();
 				}
 			}
-			visit(root + "/" + id, "");
+			visit(`${root}/${id}`, "");
 			const pairs = [...files.keys()]
 				.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
 				.map((k) => [k, sha(files.get(k)!)]);
@@ -45,7 +45,7 @@ export function loadSkills(root = bundled) {
 			const version = instructions.match(/^ {2}version: (.+)$/m)?.[1];
 			if (
 				!version ||
-				!instructions.includes("\nname: " + id + "\n") ||
+				!instructions.includes(`\nname: ${id}\n`) ||
 				!instructions.includes("license: CC-BY-4.0")
 			)
 				throw Error();

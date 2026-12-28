@@ -14,7 +14,7 @@ import { resolve, dirname } from "node:path";
 import { compileTlc, loadSkills, sha } from "./skills.js";
 
 const root = resolve(import.meta.dir, "../..");
-const yaml = readFileSync(root + "/examples/workflows/feature.yaml", "utf8");
+const yaml = readFileSync(`${root}/examples/workflows/feature.yaml`, "utf8");
 const policy = {
 	adapters: ["codex"],
 	commands: ["test", "lint"],
@@ -22,7 +22,7 @@ const policy = {
 };
 const dirs: string[] = [];
 function temp() {
-	const dir = mkdtempSync(tmpdir() + "/forge-tlc-");
+	const dir = mkdtempSync(`${tmpdir()}/forge-tlc-`);
 	dirs.push(dir);
 	return dir;
 }
@@ -50,9 +50,9 @@ test("LSAC40 C2 - invalid inventory", () => {
 		"tlc-plan/unlisted",
 	]) {
 		const dir = temp();
-		cpSync(root + "/tlc", dir, { recursive: true });
-		if (path.endsWith("format.md")) rmSync(dir + "/" + path);
-		else appendFileSync(dir + "/" + path, "extra");
+		cpSync(`${root}/tlc`, dir, { recursive: true });
+		if (path.endsWith("format.md")) rmSync(`${dir}/${path}`);
+		else appendFileSync(`${dir}/${path}`, "extra");
 		expect(() => loadSkills(dir)).toThrow("INVALID_CONTEXT");
 	}
 	const bad = {
@@ -80,9 +80,9 @@ test("LSAC40 C3 - ids per agent", () => {
 });
 test("LSAC40 C16 - bundled source only", () => {
 	const project = temp();
-	const dir = project + "/.codex/skills/tlc-plan";
+	const dir = `${project}/.codex/skills/tlc-plan`;
 	mkdirSync(dir, { recursive: true });
-	writeFileSync(dir + "/SKILL.md", "override");
+	writeFileSync(`${dir}/SKILL.md`, "override");
 	const cwd = process.cwd();
 	try {
 		process.chdir(project);
@@ -110,9 +110,9 @@ function fixture(agent = "discover") {
 	git("init", "-q", "-b", "main");
 	git("config", "user.name", "Forge");
 	git("config", "user.email", "forge@example.invalid");
-	writeFileSync(repo + "/AGENTS.md", "BASE RULE");
-	mkdirSync(repo + "/apps");
-	writeFileSync(repo + "/apps/AGENTS.md", "NESTED RULE");
+	writeFileSync(`${repo}/AGENTS.md`, "BASE RULE");
+	mkdirSync(`${repo}/apps`);
+	writeFileSync(`${repo}/apps/AGENTS.md`, "NESTED RULE");
 	git("add", ".");
 	git("commit", "-qm", "base");
 	const head = git("rev-parse", "HEAD");
@@ -291,7 +291,7 @@ test("LSAC40 C17 - only root blob at base", async () => {
 	update();
 	await t.run();
 	expect(t.prompts[1]).not.toContain("RULE");
-	symlinkSync("apps/AGENTS.md", t.repo + "/AGENTS.md");
+	symlinkSync("apps/AGENTS.md", `${t.repo}/AGENTS.md`);
 	t.git("add", "AGENTS.md");
 	t.git("commit", "-qm", "link");
 	update();
@@ -320,7 +320,7 @@ function publication(agent = "discover") {
 		},
 	};
 	function write(path: string, text: string) {
-		const file = t.work + "/" + path;
+		const file = `${t.work}/${path}`;
 		mkdirSync(dirname(file), { recursive: true });
 		writeFileSync(file, text);
 	}
@@ -344,12 +344,11 @@ function publication(agent = "discover") {
 			fail = value;
 		},
 		execute: () => executeTlc(t.attempt, t.host, store),
-		get: (path: string) =>
-			saved.get("tlc/v1/" + t.attempt.attemptId + "/" + path)!,
+		get: (path: string) => saved.get(`tlc/v1/${t.attempt.attemptId}/${path}`)!,
 	};
 }
 const sample = (file: string) =>
-	readFileSync(root + "/tlc/tlc-implement/scripts/fixtures/" + file, "utf8");
+	readFileSync(`${root}/tlc/tlc-implement/scripts/fixtures/${file}`, "utf8");
 test("LSAC40 C10 - discovery report", async () => {
 	const t = publication();
 	t.write(design, "# Draft");
@@ -360,12 +359,12 @@ test("LSAC40 C10 - discovery report", async () => {
 });
 test("LSAC40 C11 - validate plan before publishing", async () => {
 	const t = publication("draft");
-	t.write(feature + "plan.md", "# invalid");
+	t.write(`${feature}plan.md`, "# invalid");
 	await expect(t.execute()).rejects.toThrow("INVALID_OUTPUT");
 	expect(t.saved.size).toBe(0);
-	t.write(feature + "plan.md", sample("plan.md"));
+	t.write(`${feature}plan.md`, sample("plan.md"));
 	await t.execute();
-	expect(t.get(feature + "plan.md").kind).toBe("plan");
+	expect(t.get(`${feature}plan.md`).kind).toBe("plan");
 });
 test("LSAC40 C12 - verified implementation only", async () => {
 	const t = publication("implement");
@@ -382,10 +381,10 @@ test("LSAC40 C12 - verified implementation only", async () => {
 	for (const path of ["checks.md", "verification.md", "plan.md"])
 		t.write(feature + path, sample(path));
 	await expect(t.execute()).rejects.toThrow("INVALID_OUTPUT");
-	t.write(feature + "proofs.md", sample("proofs.md"));
+	t.write(`${feature}proofs.md`, sample("proofs.md"));
 	await expect(t.execute()).rejects.toThrow("INVALID_OUTPUT");
 	t.write(
-		feature + "verification.md",
+		`${feature}verification.md`,
 		sample("verification.md")
 			.replace("Verdict**: FAIL", "Verdict**: PASS")
 			.replace(/\| no - .*\|/, "| yes |"),
@@ -396,8 +395,8 @@ test("LSAC40 C12 - verified implementation only", async () => {
 });
 test("LSAC40 C13 - output containment", async () => {
 	const t = publication();
-	symlinkSync(t.repo, t.work + "/.design");
-	writeFileSync(t.repo + "/billing.md", doc);
+	symlinkSync(t.repo, `${t.work}/.design`);
+	writeFileSync(`${t.repo}/billing.md`, doc);
 	await expect(t.execute()).rejects.toThrow("CONTEXT_DENIED");
 	t.attempt.feature = "../other";
 	await expect(t.execute()).rejects.toThrow("CONTEXT_DENIED");
@@ -407,33 +406,33 @@ test("LSAC40 C18 - pending with or without draft", async () => {
 	for (const agent of ["discover", "draft"]) {
 		const t = publication(agent);
 		t.question();
-		if (agent === "draft") t.write(feature + "plan.md", "draft");
+		if (agent === "draft") t.write(`${feature}plan.md`, "draft");
 		const result = await t.execute();
 		expect(result.status).toBe("pending");
 		expect(result.question).toContain("Confirm");
 		expect(result.question).not.toContain("SECRET");
 		expect(result.manifestId).toBe(sha(t.get("manifest.json").key));
 		if (agent === "draft") {
-			expect(t.get(feature + "plan.md").kind).toBe("report");
-			expect(t.git("show", "task:" + feature + "plan.md")).toBe("draft");
+			expect(t.get(`${feature}plan.md`).kind).toBe("report");
+			expect(t.git("show", `task:${feature}plan.md`)).toBe("draft");
 		} else expect(result.commitSha).toBeNull();
 	}
 });
 test("LSAC40 C19 - scoped sanitized Git blobs", async () => {
 	const t = publication();
-	t.write(design, doc + "token=SECRET\n");
+	t.write(design, `${doc}token=SECRET\n`);
 	t.write("other", "private");
-	writeFileSync(t.repo + "/unrelated", "staged");
+	writeFileSync(`${t.repo}/unrelated`, "staged");
 	t.git("add", "unrelated");
 	await t.execute();
 	expect(t.git("diff", "--name-only", "main", "task")).toBe(design);
 	expect(t.git("diff", "--cached", "--name-only")).toBe("unrelated");
-	expect(t.git("show", "task:" + design)).not.toContain("SECRET");
-	expect(t.git("show", "task:" + design)).toBe(
+	expect(t.git("show", `task:${design}`)).not.toContain("SECRET");
+	expect(t.git("show", `task:${design}`)).toBe(
 		t.get(design).bytes.toString().trim(),
 	);
 	expect(t.git("log", "-1", "--format=%B", "task")).toContain(
-		"Forge-Attempt: " + t.attempt.attemptId,
+		`Forge-Attempt: ${t.attempt.attemptId}`,
 	);
 });
 test("LSAC40 C20 - manifest per attempt", async () => {
@@ -470,7 +469,7 @@ test("LSAC40 C21 - recover lost manifest", async () => {
 	t.fail(false);
 	expect((await t.execute()).commitSha).toBe(commit);
 	expect((await t.execute()).commitSha).toBe(commit);
-	t.write(design, doc + "changed");
+	t.write(design, `${doc}changed`);
 	await expect(t.execute()).rejects.toThrow("conflict");
 	expect(t.git("rev-list", "--count", "main..task")).toBe("1");
 });
@@ -488,7 +487,7 @@ test("LSAC40 C22 - denied or stale branch", async () => {
 	expect(t.get("manifest.json")).toBeUndefined();
 });
 test("LSAC40 C15 - documented local example", () => {
-	expect(readFileSync(root + "/README.md", "utf8")).toContain(
+	expect(readFileSync(`${root}/README.md`, "utf8")).toContain(
 		"bun test ./apps/runner/tlc.test.ts",
 	);
 	expect(
