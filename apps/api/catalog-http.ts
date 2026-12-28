@@ -1,3 +1,5 @@
+import { prepareLinear } from "./linear-import.js";
+import type { LinearFetch } from "./linear.js";
 import { buffer } from "node:stream/consumers";
 import {
   actionFor,
@@ -41,7 +43,7 @@ function input(raw: string, req: Request, op: Operation) {
   const pagination = page.parse(query);
   const header = req.headers["idempotency-key"];
   const key = header === undefined ? undefined : idempotencyKey.parse(header);
-  if (key && method !== "POST") throw invalid();
+  if (key && (method !== "POST" || op === "importLinear")) throw invalid();
   if (!schema && raw) throw invalid();
   if (
     schema &&
@@ -73,7 +75,12 @@ function failure(error: unknown, method: string) {
   }
   return new CatalogError(500, "internal_error");
 }
-export function mountCatalog(app: INestApplication, authorize: ReturnType<typeof authorization>) {
+export function mountCatalog(
+  app: INestApplication,
+  authorize: ReturnType<typeof authorization>,
+  env: NodeJS.ProcessEnv,
+  linearFetch: LinearFetch,
+) {
   const adapter = app.getHttpAdapter();
   for (const op of operations) {
     const [method, path, , output] = catalog[op];
@@ -83,20 +90,34 @@ export function mountCatalog(app: INestApplication, authorize: ReturnType<typeof
       res.setHeader("Content-Type", "application/json");
       try {
         const org = req.params.slug;
-        const result = await authorize(
+        let pending: Awaited<ReturnType<typeof prepareLinear>> | undefined;
+        let result = await authorize(
           req,
           org,
           actionFor(op),
           async (scope, raw) => {
             const { params, body, pagination, key } = input(decode(raw), req, op);
+            if (op === "configureLinear" || op === "importLinear") {
+              if (!params.projectId) throw invalid();
+              pending = await prepareLinear(scope, params.projectId, op, body, env, linearFetch);
+              return null;
+            }
             const create = () => perform(scope, op, params, body, pagination);
             const concrete = `/api/organizations/${org}${path.replace(":projectId", params.projectId ?? "")}`;
             return key ? replay(scope, concrete, key, body, create) : create();
           },
           () => buffer(req),
         );
-        const status =
-          result.status === 200 ? (method === "POST" ? 201 : output ? 200 : 204) : result.status;
+        let success = method === "POST" ? 201 : output ? 200 : 204;
+        if (pending) {
+          const save = await pending();
+          result = await authorize(req, org, actionFor(op), async (scope) => {
+            const saved = await save(scope);
+            success = saved.status;
+            return saved.body;
+          });
+        }
+        const status = result.status === 200 ? success : result.status;
         res.writeHead(status);
         res.end(status === 204 ? undefined : JSON.stringify(result.body));
       } catch (error) {

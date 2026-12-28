@@ -26,7 +26,7 @@ for (const op of operations) {
   if (paginated.has(op))
     for (const [name, param] of Object.entries(page.shape))
       parameters.push({ name, in: "query", schema: schema(param) });
-  if (method === "POST")
+  if (method === "POST" && op !== "importLinear")
     parameters.push({
       name: "Idempotency-Key",
       in: "header",
@@ -55,7 +55,16 @@ for (const op of operations) {
   if (method === "POST") errors[409] = ["duplicate", "idempotency_conflict"];
   if (method === "PATCH")
     errors[409] = op === "editRepository" ? ["duplicate", "in_use"] : ["duplicate"];
-  if (method === "DELETE") errors[409] = ["in_use"];
+  if (method === "DELETE" && op !== "disconnectLinear") errors[409] = ["in_use"];
+  if (op === "configureLinear" || op === "importLinear") {
+    errors[409] = ["linear_not_configured", "mapping_changed"];
+    if (op === "importLinear") {
+      errors[409].push("duplicate");
+      responses[200] = { ...responses[201], description: "Tarefa já importada" };
+    }
+    errors[502] = ["linear_error"];
+    errors[503] = ["linear_unavailable"];
+  }
   for (const [status, codes] of Object.entries(errors))
     responses[Number(status)] = {
       description: codes.join(", "),

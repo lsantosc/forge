@@ -21,6 +21,7 @@ try {
         "../../apps/api/auth.integration.test.ts",
         "../../apps/api/artifacts.integration.test.ts",
         "../../apps/api/catalog.integration.test.ts",
+        "../../apps/api/linear.integration.test.ts",
         "../../apps/api/github.integration.test.ts",
       ]) {
         const capture =
