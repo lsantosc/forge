@@ -77,6 +77,37 @@ for (const op of operations) {
     responses,
   };
 }
+const artifactRoute = "/api/organizations/{slug}/artifacts/{id}";
+const artifactResponse = z.strictObject({
+  kind: z.enum(["plan", "diff", "log", "report", "checkpoint"]),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  size: z.number().int().nonnegative(),
+  url: z.url(),
+  expiresAt: z.iso.datetime(),
+});
+paths[artifactRoute] = {
+  get: {
+    operationId: "getArtifact",
+    security: [{ session: [] }],
+    "x-roles": ["admin", "operator", "reader"],
+    parameters: [
+      { name: "slug", in: "path", required: true, schema: schema(slug) },
+      { name: "id", in: "path", required: true, schema: schema(uuid) },
+    ],
+    responses: {
+      200: { description: "Signed GET URL", content: content(artifactResponse) },
+      400: { description: "invalid_input", content: content(z.strictObject({ code: z.literal("invalid_input") })) },
+      401: { description: "unauthenticated", content: content(z.strictObject({ code: z.literal("unauthenticated") })) },
+      404: { description: "not_found", content: content(z.strictObject({ code: z.literal("not_found") })) },
+      429: {
+        description: "rate_limited; includes Retry-After",
+        headers: { "Retry-After": { schema: { type: "string", pattern: "^[1-9][0-9]*$" } } },
+        content: content(z.strictObject({ code: z.literal("rate_limited") })),
+      },
+      503: { description: "unavailable", content: content(z.strictObject({ code: z.literal("unavailable") })) },
+    },
+  },
+};
 export const openapi = {
   openapi: "3.1.0",
   info: { title: "Forge", version: "1.0.0" },

@@ -26,9 +26,10 @@ entradas compiladas. O comando direto `bun test` faz outra descoberta
 de arquivos e pode incluir experimentos.
 
 A API requer configuração e banco conforme descrito abaixo. As entradas
-`web`, `cli`, `workflow-worker` e `runner` imprimem seu identificador
-e encerram. Nenhuma dessas quatro precisa de Docker,
-credenciais ou serviços ativos. O [experimento da LSAC-17](experiments/codex-app-server/README.md)
+`web`, `workflow-worker` e `runner` imprimem seu identificador e encerram. A
+entrada `forge` configura uma sessão local e chama a API; seus comandos exigem
+um endpoint alcançável e autenticação. A CLI não requer serviços locais. O
+[experimento da LSAC-17](experiments/codex-app-server/README.md)
 tem instalação e testes independentes.
 
 ## Pull requests
@@ -36,6 +37,24 @@ tem instalação e testes independentes.
 O job `CI / workspace` executa a sequência acima em Ubuntu 24.04 ao abrir,
 reabrir ou atualizar um PR. A primeira falha interrompe o job. No PR, liste
 os commits por finalidade e registre os comandos e resultados sem credenciais.
+
+## CLI Forge (LSAC-22)
+
+Compile com `bun run build` e use `bun apps/cli/dist/forge.js` ou o binário
+`forge` do workspace. Envie as credenciais de `init` pelo stdin para que a senha
+não apareça nos argumentos do processo:
+
+```sh
+printf '%s' '{"email":"user@example.org","password":"..."}' \
+  | bun apps/cli/dist/forge.js init --endpoint https://forge.example.org --org acme
+```
+
+`init` aceita HTTPS ou HTTP em loopback para desenvolvimento local. A sessão
+fica em `~/.config/forge/session.json`, com permissões privadas. Os comandos
+seguintes são `run PROJECT_ID TASK_ID`, `status RUN_ID`, `logs RUN_ID`,
+`approve RUN_ID APPROVAL_ID` e `cancel RUN_ID`; `--json` seleciona uma resposta
+JSON. As rotas de run do contrato LSAC-22 ainda não existem na API; essas
+operações retornam `unavailable` até a entrega das rotas pela API.
 
 ## Adapters do runner
 
@@ -236,6 +255,20 @@ Para vincular uma conta existente, envie apenas os três campos abaixo.
 ```json
 {"email":"membro@example.org","organizationSlug":"equipe","role":"reader"}
 ```
+
+## Artefatos privados (LSAC-36)
+
+Configure `ARTIFACTS_BUCKET`, `AWS_REGION` e credenciais AWS pelo provider
+padrão do SDK. `S3_ENDPOINT` permite apontar para um serviço compatível com
+S3 em desenvolvimento e testes. O bucket deve negar acesso público; a API
+emite somente URLs GET assinadas com validade máxima de 5 minutos e limitada
+ao prazo de retenção de 30 dias. A tabela `forge.artifacts` preserva a
+identidade e o SHA-256 dos bytes sanitizados. Rollback de migração não remove
+objetos.
+
+Execute `bun run artifacts:cleanup` periodicamente no host configurado. A
+saída JSON informa `removed` e `failed`; falha parcial retorna código 1 e
+mantém as linhas expiradas para nova tentativa.
 
 A saída JSON traz `status` igual a `created` ou `unchanged` (saída 0).
 Erros trazem `code` em stderr. Entrada inválida, organização ausente e
