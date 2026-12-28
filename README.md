@@ -567,6 +567,10 @@ por tentativa, cessar escritas ao encerrar a sessão e manter o repositório
 Git durável fora do alcance do agente. Não habilitar agentes reais sem esses controles.
 
 O agente responde com `{"question":"..."}` para pausar discovery ou plan.
+Sem pergunta explícita, um Verdict ainda sem confirmação ou um plano válido
+sem Approved também gera pendência. Use o formato de document-format.md
+com data ISO para o veredito. Capturas em captures/ são usadas na validação
+isolada e ficam fora do commit e dos artefatos de texto.
 A orquestração recebe pending, pergunta e manifestId. Para consultar uma
 tentativa use o ID pelo acesso privado de artefatos. O report
 `tlc/v1/<attemptId>/manifest.json` referencia os documentos e commitSha.

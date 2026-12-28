@@ -37,11 +37,11 @@ export function loadSkills(root = bundled) {
 				}
 			}
 			visit(`${root}/${id}`, "");
-			const pairs = [...files.keys()]
-				.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
-				.map((k) => [k, sha(files.get(k)!)]);
+			const pairs = [...files.entries()]
+				.sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
+				.map(([k, text]) => [k, sha(text)]);
 			if (sha(JSON.stringify(pairs)) !== sha256) throw Error();
-			const instructions = files.get("SKILL.md")!;
+			const instructions = files.get("SKILL.md") ?? "";
 			const version = instructions.match(/^ {2}version: (.+)$/m)?.[1];
 			if (
 				!version ||
@@ -49,7 +49,7 @@ export function loadSkills(root = bundled) {
 				!instructions.includes("license: CC-BY-4.0")
 			)
 				throw Error();
-			return { id, version, sha256, files };
+			return { id, version, sha256, files, instructions };
 		});
 	} catch {
 		throw Error("INVALID_CONTEXT");

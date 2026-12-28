@@ -55,7 +55,14 @@ function denied(): never {
 export function clean(text: string) {
 	if (/-----BEGIN [^-]*PRIVATE KEY-----|\0/i.test(text)) denied();
 	return sanitizeArtifact(
-		Buffer.from(text.replace(/\bBearer\s+[^\s]+/gi, "Bearer [REDACTED]")),
+		Buffer.from(
+			text
+				.replace(
+					/(["'](?:[\w-]*(?:password|token|secret|api[_-]?key)|authorization|cookie)["']\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,}\s]+)/gi,
+					'$1"[REDACTED]"',
+				)
+				.replace(/\bBearer\s+[^\s]+/gi, "Bearer [REDACTED]"),
+		),
 	).toString();
 }
 export function git(
@@ -155,7 +162,7 @@ export async function runAgent(a: Attempt, h: Host) {
 			})),
 		);
 		const rules = g.rules.map(clean);
-		const instructions = clean(skill.files.get("SKILL.md")!);
+		const instructions = clean(skill.instructions);
 		const guidance = g.readAgents ? agents(h.repo, g.baseSha) : "";
 		prompt = JSON.stringify({
 			rules,

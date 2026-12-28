@@ -55,6 +55,10 @@ test("LSAC40 C2 - invalid inventory", () => {
 		else appendFileSync(`${dir}/${path}`, "extra");
 		expect(() => loadSkills(dir)).toThrow("INVALID_CONTEXT");
 	}
+	const duplicate = temp();
+	cpSync(`${root}/tlc`, duplicate, { recursive: true });
+	cpSync(`${root}/tlc/tlc-plan`, `${duplicate}/copy`, { recursive: true });
+	expect(() => loadSkills(duplicate)).toThrow("INVALID_CONTEXT");
 	const bad = {
 		ok: false as const,
 		error: { code: "INVALID_CONTEXT" as const, path: "/skills" },
@@ -83,6 +87,10 @@ test("LSAC40 C16 - bundled source only", () => {
 	const dir = `${project}/.codex/skills/tlc-plan`;
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(`${dir}/SKILL.md`, "override");
+	const home = temp();
+	cpSync(dir, `${home}/.codex/skills/tlc-plan`, { recursive: true });
+	const previous = process.env.HOME;
+	process.env.HOME = home;
 	const cwd = process.cwd();
 	try {
 		process.chdir(project);
@@ -90,6 +98,8 @@ test("LSAC40 C16 - bundled source only", () => {
 		expect(loadSkills()[1].files.get("SKILL.md")).toContain("# TLC Plan");
 	} finally {
 		process.chdir(cwd);
+		if (previous === undefined) delete process.env.HOME;
+		else process.env.HOME = previous;
 	}
 });
 
@@ -135,7 +145,7 @@ function fixture(agent = "discover") {
 	};
 	const prompts: string[] = [];
 	const opens: unknown[] = [];
-	const host: Host = {
+	const host: Host & { grant: NonNullable<Host["grant"]> } = {
 		grant: {
 			...scope,
 			baseSha: head,
@@ -160,7 +170,8 @@ function fixture(agent = "discover") {
 		},
 	};
 	return {
-		host,
+		host: host as Host,
+		grant: host.grant,
 		attempt,
 		git,
 		repo,
@@ -180,11 +191,19 @@ test("LSAC40 C4 - runtime pin", async () => {
 });
 test("LSAC40 C5 - ordered context", async () => {
 	const t = fixture();
+	t.grant.allowedInputs = ["prior"];
+	t.attempt.inputs = [
+		{ ...t.attempt, id: "prior", read: async () => "AUTHORIZED DATA" },
+	];
 	const result = await t.run();
 	expect(result.contextSha256).toBe(sha(t.prompts[0]));
-	const offsets = ["offline", "# TLC Discover", "BASE RULE", "TASK"].map((x) =>
-		t.prompts[0].indexOf(x),
-	);
+	const offsets = [
+		"offline",
+		"# TLC Discover",
+		"BASE RULE",
+		"TASK",
+		"AUTHORIZED DATA",
+	].map((x) => t.prompts[0].indexOf(x));
 	expect(offsets.every((n, i) => n >= 0 && (!i || n > offsets[i - 1]))).toBe(
 		true,
 	);
@@ -211,7 +230,7 @@ test("LSAC40 C7 - authorize before reading", async () => {
 	]) {
 		const t = fixture();
 		let reads = 0;
-		t.host.grant!.allowedInputs = ["x"];
+		t.grant.allowedInputs = ["x"];
 		t.attempt.inputs = [
 			{
 				...t.attempt,
@@ -235,6 +254,13 @@ test("LSAC40 C8 - secrets", async () => {
 		"x".repeat(30);
 	await t.run();
 	expect(t.prompts[0]).not.toMatch(/SECRET[123]|ghp_x/);
+	t.attempt.task = JSON.stringify({
+		password: "SYNTHETIC",
+		api_key: "SECRET5",
+		token: "quoted value",
+	});
+	await t.run();
+	expect(t.prompts[1]).not.toMatch(/SYNTHETIC|SECRET5|quoted value/);
 	t.attempt.task = "-----BEGIN PRIVATE KEY-----";
 	await expect(t.run()).rejects.toThrow("CONTEXT_DENIED");
 	t.attempt.task = "ok";
@@ -253,7 +279,7 @@ test("LSAC40 C9 - bind approval to bytes and base", async () => {
 	const t = fixture("implement");
 	const plan = "**Approved**: example";
 	t.attempt.inputs = [{ ...t.attempt, id: "plan", read: async () => plan }];
-	const g = t.host.grant!;
+	const g = t.grant;
 	g.allowedInputs = ["plan"];
 	const valid = {
 		plan: "plan",
@@ -286,7 +312,7 @@ test("LSAC40 C17 - only root blob at base", async () => {
 	function update() {
 		const next = t.git("rev-parse", "HEAD");
 		t.attempt.snapshot = compile(next);
-		t.host.grant!.baseSha = next;
+		t.grant.baseSha = next;
 	}
 	update();
 	await t.run();
@@ -302,7 +328,8 @@ import { type ArtifactInput, ArtifactError } from "@forge/artifacts";
 import { executeTlc } from "./publication.js";
 const design = ".design/billing.md";
 const feature = ".specs/features/billing/";
-const doc = "# Design\n## Verdict\nProceed\n";
+const doc =
+	"# Design\n## Verdict\nbuild - needed. Confirmed by owner, 2026-12-28.\n";
 function publication(agent = "discover") {
 	const t = fixture(agent);
 	const saved = new Map<string, ArtifactInput>();
@@ -344,12 +371,19 @@ function publication(agent = "discover") {
 			fail = value;
 		},
 		execute: () => executeTlc(t.attempt, t.host, store),
-		get: (path: string) => saved.get(`tlc/v1/${t.attempt.attemptId}/${path}`)!,
+		get: (path: string) => {
+			const item = saved.get(`tlc/v1/${t.attempt.attemptId}/${path}`);
+			if (!item) throw Error(`Missing artifact: ${path}`);
+			return item;
+		},
 	};
 }
 const sample = (file: string) =>
 	readFileSync(`${root}/tlc/tlc-implement/scripts/fixtures/${file}`, "utf8");
 test("LSAC40 C10 - discovery report", async () => {
+	const pending = publication();
+	pending.write(design, "## Verdict\nPending human decision");
+	expect((await pending.execute()).status).toBe("pending");
 	const t = publication();
 	t.write(design, "# Draft");
 	await expect(t.execute()).rejects.toThrow("INVALID_OUTPUT");
@@ -368,8 +402,17 @@ test("LSAC40 C11 - validate plan before publishing", async () => {
 });
 test("LSAC40 C12 - verified implementation only", async () => {
 	const t = publication("implement");
-	const plan = sample("plan.md");
-	const g = t.host.grant!;
+	const plan = sample("plan.md").replace(
+		"## Sources",
+		"8. WHEN a member opens Billing THEN the system SHALL show the screen in `.specs/features/billing/captures/card.png`\n\n## Sources\n- design - **binding for the interface**",
+	);
+	t.write(
+		`${feature}screens.md`,
+		"# Billing screens\n\n**Verifier**: independent sub-agent (author != verifier)\n**Round**: 1\n**HEAD**: e4f5a6b\n\n| Screen | Compared with | Verdict | Finding |\n| --- | --- | --- | --- |\n| card.running.png | AC 8 | matches | - |\n",
+	);
+	t.write(`${feature}captures/card.png`, "png");
+
+	const g = t.grant;
 	g.allowedInputs = ["plan"];
 	g.approval = {
 		plan: "plan",
@@ -379,7 +422,7 @@ test("LSAC40 C12 - verified implementation only", async () => {
 	};
 	t.attempt.inputs = [{ ...t.attempt, id: "plan", read: async () => plan }];
 	for (const path of ["checks.md", "verification.md", "plan.md"])
-		t.write(feature + path, sample(path));
+		t.write(feature + path, path === "plan.md" ? plan : sample(path));
 	await expect(t.execute()).rejects.toThrow("INVALID_OUTPUT");
 	t.write(`${feature}proofs.md`, sample("proofs.md"));
 	await expect(t.execute()).rejects.toThrow("INVALID_OUTPUT");
@@ -389,8 +432,17 @@ test("LSAC40 C12 - verified implementation only", async () => {
 			.replace("Verdict**: FAIL", "Verdict**: PASS")
 			.replace(/\| no - .*\|/, "| yes |"),
 	);
+	await expect(t.execute()).rejects.toThrow("INVALID_OUTPUT");
+	t.write(`${feature}captures/card.running.png`, "png");
 	await t.execute();
-	for (const path of ["checks.md", "proofs.md", "verification.md"])
+	expect(t.git("diff", "--name-only", "main", "task")).not.toContain(".png");
+	expect(t.saved.size).toBe(5);
+	for (const path of [
+		"checks.md",
+		"proofs.md",
+		"verification.md",
+		"screens.md",
+	])
 		expect(t.get(feature + path).kind).toBe("report");
 });
 test("LSAC40 C13 - output containment", async () => {
@@ -403,6 +455,18 @@ test("LSAC40 C13 - output containment", async () => {
 	expect(t.saved.size).toBe(0);
 });
 test("LSAC40 C18 - pending with or without draft", async () => {
+	const ready = publication("draft");
+	ready.write(
+		`${feature}plan.md`,
+		sample("plan.md").replace(/^\*\*Approved\*\*:.*$/m, ""),
+	);
+	const waiting = await ready.execute();
+	expect(waiting.status).toBe("pending");
+	expect(waiting.question).toContain("?");
+	expect(ready.get(`${feature}plan.md`).kind).toBe("plan");
+	expect(JSON.parse(ready.get("manifest.json").bytes.toString())).toMatchObject(
+		{ status: "pending", commitSha: ready.git("rev-parse", "task") },
+	);
 	for (const agent of ["discover", "draft"]) {
 		const t = publication(agent);
 		t.question();
@@ -420,7 +484,7 @@ test("LSAC40 C18 - pending with or without draft", async () => {
 });
 test("LSAC40 C19 - scoped sanitized Git blobs", async () => {
 	const t = publication();
-	t.write(design, `${doc}token=SECRET\n`);
+	t.write(design, `${doc}token=SECRET\n{"password":"SECRET"}\n`);
 	t.write("other", "private");
 	writeFileSync(`${t.repo}/unrelated`, "staged");
 	t.git("add", "unrelated");
@@ -428,9 +492,10 @@ test("LSAC40 C19 - scoped sanitized Git blobs", async () => {
 	expect(t.git("diff", "--name-only", "main", "task")).toBe(design);
 	expect(t.git("diff", "--cached", "--name-only")).toBe("unrelated");
 	expect(t.git("show", `task:${design}`)).not.toContain("SECRET");
-	expect(t.git("show", `task:${design}`)).toBe(
-		t.get(design).bytes.toString().trim(),
+	expect(execFileSync("git", ["-C", t.repo, "show", `task:${design}`])).toEqual(
+		Buffer.from(t.get(design).bytes as Uint8Array),
 	);
+	expect(t.get(design).bytes.toString()).not.toContain("SECRET");
 	expect(t.git("log", "-1", "--format=%B", "task")).toContain(
 		`Forge-Attempt: ${t.attempt.attemptId}`,
 	);
@@ -454,8 +519,8 @@ test("LSAC40 C20 - manifest per attempt", async () => {
 			],
 		});
 		expect(result.commitSha).toBe(m.commitSha);
-		t.attempt.attemptId = t.host.grant!.attemptId = crypto.randomUUID();
-		t.attempt.expectedHead = t.host.grant!.expectedHead = m.commitSha;
+		t.attempt.attemptId = t.grant.attemptId = crypto.randomUUID();
+		t.attempt.expectedHead = t.grant.expectedHead = m.commitSha;
 	}
 	expect(t.saved.size).toBe(4);
 });
@@ -476,19 +541,27 @@ test("LSAC40 C21 - recover lost manifest", async () => {
 test("LSAC40 C22 - denied or stale branch", async () => {
 	const t = publication();
 	t.write(design, doc);
-	t.host.grant!.publish = false;
+	t.grant.publish = false;
 	await expect(t.execute()).rejects.toThrow("PUBLICATION_FAILED");
 	expect(t.git("rev-parse", "task")).toBe(t.attempt.expectedHead);
-	t.host.grant!.publish = true;
+	t.grant.publish = true;
 	t.git("commit", "--allow-empty", "-qm", "advance");
 	t.git("branch", "-f", "task", "main");
 	await expect(t.execute()).rejects.toThrow("PUBLICATION_FAILED");
 	expect(t.git("rev-parse", "task")).toBe(t.git("rev-parse", "main"));
-	expect(t.get("manifest.json")).toBeUndefined();
+	expect([...t.saved.keys()].some((k) => k.endsWith("manifest.json"))).toBe(
+		false,
+	);
+	t.question();
+	rmSync(`${t.work}/${design}`);
+	await expect(t.execute()).rejects.toThrow("PUBLICATION_FAILED");
+	expect([...t.saved.keys()].some((k) => k.endsWith("manifest.json"))).toBe(
+		false,
+	);
 });
 test("LSAC40 C15 - documented local example", () => {
 	expect(readFileSync(`${root}/README.md`, "utf8")).toContain(
-		"bun test ./apps/runner/tlc.test.ts",
+		"bun install --frozen-lockfile\nbun run build\nbun test ./apps/runner/tlc.test.ts",
 	);
 	expect(
 		Object.values(compile(baseSha).skills)

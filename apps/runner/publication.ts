@@ -27,7 +27,7 @@ function invalid(): never {
 }
 
 // The sandbox has stopped before collection. Only read regular, single-link files.
-function read(root: string, path: string) {
+function read(root: string, path: string, binary = false) {
 	let file = root;
 	for (const part of path.split("/")) {
 		if (!lstatSync(file).isDirectory()) throw Error("CONTEXT_DENIED");
@@ -36,13 +36,16 @@ function read(root: string, path: string) {
 	}
 	const stat = lstatSync(file);
 	if (!stat.isFile() || stat.nlink !== 1) throw Error("CONTEXT_DENIED");
-	return Buffer.from(clean(readFileSync(file, "utf8")));
+	return binary
+		? readFileSync(file)
+		: Buffer.from(clean(readFileSync(file, "utf8")));
 }
 
 function validate(id: string, feature: string, docs: Document[]) {
 	const dir = mkdtempSync(`${tmpdir()}/forge-check-`);
 	try {
-		const skill = loadSkills().find((s) => s.id === id)!;
+		const skill = loadSkills().find((s) => s.id === id);
+		if (!skill) return false;
 		const script =
 			id === "tlc-plan" ? "validate_plan" : "validate_verification";
 		for (const [path, text] of skill.files) {
@@ -84,12 +87,32 @@ function collect(
 	}
 	if (skill.id === "tlc-discover") {
 		include(`.design/${feature}.md`, !!question);
-		if (!question && !/^## Verdict\s*\n(?!#)\S/m.test(docs[0].bytes.toString()))
-			invalid();
+		if (!question) {
+			const verdict = docs[0].bytes
+				.toString()
+				.split(/^## Verdict[ \t]*\r?$/m)[1]
+				?.split(/^## /m)[0]
+				.trim();
+			if (!verdict) invalid();
+			if (
+				!/^already committed [-–—] see Situation/i.test(verdict) &&
+				!/^((build|smaller or different|not now|do not build)\b[\s\S]*\bConfirmed by [^\n]+, \d{4}-\d{2}-\d{2})/i.test(
+					verdict,
+				)
+			)
+				question = "Qual é a decisão de discovery e quem a confirmou?";
+		}
 	} else if (skill.id === "tlc-plan") {
 		include(`${prefix}plan.md`, !!question);
-		if (docs.length && validate(skill.id, feature, docs)) docs[0].kind = "plan";
-		else if (!question) invalid();
+		if (docs.length && validate(skill.id, feature, docs)) {
+			docs[0].kind = "plan";
+			if (
+				!/^\*\*Approved\*\*: \d{4}-\d{2}-\d{2} - user: ".+"$/m.test(
+					docs[0].bytes.toString(),
+				)
+			)
+				question ??= "Aprova o plano?";
+		} else if (!question) invalid();
 	} else {
 		if (question) invalid();
 		for (const file of ["checks.md", "proofs.md", "verification.md"])
@@ -99,15 +122,35 @@ function collect(
 		if (
 			!plan ||
 			sha(plan) !== approvedHash ||
-			!/^\*\*Verdict\*\*: PASS[ \t]*$/m.test(docs[2].bytes.toString()) ||
-			!validate(skill.id, feature, [
-				...docs,
-				{ path: `${prefix}plan.md`, kind: "plan", bytes: plan },
-			])
+			!/^\*\*Verdict\*\*: PASS[ \t]*$/m.test(docs[2].bytes.toString())
 		)
 			invalid();
+		const evidence: Document[] = [
+			...docs,
+			{ path: `${prefix}plan.md`, kind: "plan", bytes: plan },
+		];
+		// Copy only the approved feature's cited images for the isolated validator.
+		for (const [, cited] of plan
+			.toString()
+			.split("\n")
+			.filter((line) => !line.includes("non-binding"))
+			.join("\n")
+			.matchAll(/`([^`\s]+\.(?:png|jpe?g|webp|gif))`/gi)) {
+			const path = cited.startsWith("captures/") ? prefix + cited : cited;
+			if (
+				!path.startsWith(`${prefix}captures/`) ||
+				!/^[-a-zA-Z0-9_.]+$/.test(path.slice(`${prefix}captures/`.length))
+			)
+				invalid();
+			for (const image of [path, path.replace(/\.[^.]+$/, ".running.png")]) {
+				const bytes = read(root, image, true);
+				if (!bytes) invalid();
+				evidence.push({ path: image, kind: "report", bytes });
+			}
+		}
+		if (!validate(skill.id, feature, evidence)) invalid();
 	}
-	return docs;
+	return { docs, question };
 }
 
 function commit(a: Attempt, repo: string, docs: Document[]) {
@@ -119,6 +162,10 @@ function commit(a: Attempt, repo: string, docs: Document[]) {
 		run(["check-ref-format", ref]);
 		const trailer = `Forge-Attempt: ${a.attemptId}`;
 		const parent = a.expectedHead;
+		if (!docs.length) {
+			if (run(["rev-parse", "--verify", ref]) !== parent) throw Error();
+			return null;
+		}
 		run(["read-tree", parent]);
 		for (const { path, bytes } of docs) {
 			const blob = run(["hash-object", "-w", "--stdin"], bytes);
@@ -197,7 +244,12 @@ export async function publishTlc(
 		result.skill.sha256 !== a.snapshot.skills[step.id].sha256
 	)
 		throw Error("PUBLICATION_FAILED");
-	const docs = collect(h.work, a.feature, result, g.approval?.sha256);
+	const { docs, question } = collect(
+		h.work,
+		a.feature,
+		result,
+		g.approval?.sha256,
+	);
 	const { organizationId, runId, stepId, attemptId } = a;
 	async function put({ path, bytes, kind }: Document) {
 		const record = await store.put({
@@ -214,8 +266,8 @@ export async function publishTlc(
 	try {
 		const documents = [];
 		for (const doc of docs) documents.push(await put(doc));
-		const commitSha = docs.length ? commit(a, h.repo, docs) : null;
-		const status = result.question ? "pending" : "completed";
+		const commitSha = commit(a, h.repo, docs);
+		const status = question ? "pending" : "completed";
 		const manifest = {
 			version: 1,
 			attemptId,
@@ -233,7 +285,7 @@ export async function publishTlc(
 		});
 		return {
 			status,
-			question: result.question,
+			question,
 			manifestId: record.id,
 			commitSha,
 		};
