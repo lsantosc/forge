@@ -72,7 +72,7 @@ test("C4 - backup and restore pre-migration state", async () => {
       expect((await restored`select n from sentinel`)[0].n).toBe(42);
       expect(await restored`select * from forge_migrations.__drizzle_migrations`).toHaveLength(0);
       expect(migrate(target.href)).toEqual([0, "migration ok", ""]);
-      expect(await restored`select * from forge_migrations.__drizzle_migrations`).toHaveLength(5);
+      expect(await restored`select * from forge_migrations.__drizzle_migrations`).toHaveLength(6);
     } finally {
       await restored.close();
     }
@@ -92,6 +92,8 @@ test("C1 - empty installation", async () => {
     "events",
     "idempotency_keys",
     "leases",
+    "linear_connections",
+    "linear_mappings",
     "memberships",
     "organizations",
     "project_defaults",
@@ -230,7 +232,7 @@ test("C11 - reconnect and read only A", async () => {
 test("C2 - rerun preserves history", async () => {
   const history = () => db`select * from forge_migrations.__drizzle_migrations`;
   const before = await history();
-  expect(before).toHaveLength(5);
+  expect(before).toHaveLength(6);
   expect(migrate()).toEqual([0, "migration ok", ""]);
   expect([...(await history())]).toEqual([...before]);
   expect(await db`select id from forge.events where id=${a.events.id}`).toHaveLength(1);

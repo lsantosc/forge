@@ -16,6 +16,8 @@ function required<T>(row: T | undefined): T {
   return row;
 }
 type Input = {
+  linearProjectId?: string;
+  issueId?: string;
   slug?: string;
   canonicalUrl?: string;
   key?: string;
@@ -23,8 +25,9 @@ type Input = {
   description?: string | null;
   defaultRepositoryId?: string | null;
 };
-type Context = { tx: BunSQLDatabase; organizationId: string; userId: string };
+export type Context = { tx: BunSQLDatabase; organizationId: string; userId: string };
 export type Params = { projectId?: string; repositoryId?: string; taskId?: string };
+export const taskFields = sql`id,project_id as "projectId",key,title,description`;
 export async function perform(
   { tx, organizationId: org }: Context,
   op: Operation,
@@ -39,7 +42,7 @@ export async function perform(
   const link = sql`${parent} and repository_id=${r}`;
   const task = sql`${parent} and id=${t}`;
   const repoFields = sql`id,canonical_url as "canonicalUrl"`;
-  const taskFields = sql`id,project_id as "projectId",key,title,description`;
+
   const one = async (query: SQL) => required((await tx.execute(query))[0]);
   async function remove(query: SQL) {
     await one(sql`${query} returning 1`);
@@ -120,6 +123,17 @@ export async function perform(
           sql`insert into forge.project_defaults(organization_id,project_id,repository_id) values(${org},${p},${body.defaultRepositoryId}) on conflict(organization_id,project_id) do update set repository_id=excluded.repository_id`,
         );
       return body;
+    case "disconnectLinear":
+      await tx.execute(sql`delete from forge.linear_mappings where ${parent}`);
+      return null;
+    case "linearComments": {
+      const row = await one(sql`select linear_comments from forge.tasks where ${task}`);
+      const comments = (row.linear_comments ?? []) as { id: string }[];
+      const start = after ? comments.findIndex(c => c.id === after.toLowerCase()) + 1 : 0;
+      if (after && !start) throw new CatalogError(400, "invalid_input");
+      const items = comments.slice(start, start + limit);
+      return { items, nextCursor: start + limit < comments.length ? items[limit - 1].id : null };
+    }
     case "tasks":
       return list(sql`select ${taskFields} from forge.tasks where ${parent}`);
     case "task":

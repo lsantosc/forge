@@ -171,6 +171,25 @@ export const projectRepositories = forge.table(
   ],
 );
 
+export const linearConnections = forge.table("linear_connections", {
+  organization_id: uuid().primaryKey().references(() => organizations.id, { onDelete: "restrict" }),
+  workspace_id: uuid().notNull(),
+  secret_ref: text().notNull(),
+});
+
+export const linearMappings = forge.table(
+  "linear_mappings",
+  {
+    organization_id: uuid().notNull().references(() => linearConnections.organization_id, { onDelete: "restrict" }),
+    project_id: uuid().notNull(),
+    linear_project_id: uuid().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organization_id, t.project_id] }),
+    parent(t, t.project_id, projects),
+  ],
+);
+
 export const tasks = forge.table(
   "tasks",
   {
@@ -179,11 +198,16 @@ export const tasks = forge.table(
     key: text().notNull(),
     title: text(),
     description: text(),
+    linear_issue_id: uuid(),
+    linear_comments: jsonb(),
   },
   (t) => [
     parent(t, t.project_id, projects),
     unique().on(t.organization_id, t.project_id, t.id),
     unique().on(t.organization_id, t.project_id, t.key),
+    unique("task_linear_issue_unique").on(t.organization_id, t.project_id, t.linear_issue_id),
+    check("task_linear_snapshot", sql`(${t.linear_issue_id} is null and ${t.linear_comments} is null) or
+      (${t.linear_issue_id} is not null and ${t.linear_comments} is not null and jsonb_typeof(${t.linear_comments}) = 'array')`),
   ],
 );
 
