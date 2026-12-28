@@ -84,8 +84,8 @@ const request = (repositoryIds = [one, two], tenant = "github", session = cookie
     headers: { cookie: session, origin, "content-type": "application/json" },
     body: JSON.stringify({ installationId: "42", repositoryIds }),
   });
-async function pending() {
-  const res = await request();
+async function pending(ids = [one, two]) {
+  const res = await request(ids);
   expect(res.status).toBe(202);
   const body = await res.json();
   expect(body).toEqual({
@@ -157,11 +157,16 @@ test("LSAC44 confirm", async () => {
     { repository_id: one, github_repo_id: "11" },
     { repository_id: two, github_repo_id: "12" },
   ]);
+  approve(await pending([one]), 0, "7", [one]);
+  expect(await grants()).toEqual([{ repository_id: one, github_repo_id: "11" }]);
 });
 const read = (tenant = org, repo = one) => readGithubMetadata(drizzle(db), env, tenant, "42", repo);
 test("LSAC44 read", async () => {
   const token = crypto.randomUUID();
-  let ttl = 3500_000,
+  const clock = spyOn(Date, "now").mockReturnValue(Date.now());
+  let ttl = 3600000,
+    suspended = false,
+    moved = false,
     swapped = false,
     fail = false;
   const logs = [
@@ -186,6 +191,14 @@ test("LSAC44 read", async () => {
       (fail || opts.headers.Authorization !== "Bearer " + token)
     )
       throw Error(token);
+    if (suspended && path.endsWith("/installation"))
+      return Response.json({ ...link, suspended_at: new Date().toISOString() });
+    if (moved && path.endsWith("/one"))
+      return Response.json({
+        id: 11,
+        html_url: "https://github.com/team/renamed",
+        owner: { id: 7 },
+      });
     if (swapped && path.endsWith("/one"))
       return Response.json({
         id: 13,
@@ -199,6 +212,13 @@ test("LSAC44 read", async () => {
       await expect(p).rejects.toThrow(/^github_read_denied$/);
     };
     await denied(read(other));
+    await denied(read(org, two));
+    suspended = true;
+    await denied();
+    suspended = false;
+    moved = true;
+    await denied();
+    moved = false;
     await db`update forge.repositories set canonical_url='https://github.com/team/moved' where id=${one}`;
     await denied();
     await db`update forge.repositories set canonical_url='https://github.com/team/one' where id=${one}`;
@@ -228,11 +248,13 @@ test("LSAC44 read", async () => {
         verify("RSA-SHA256", Buffer.from(a + "." + b), k.publicKey, Buffer.from(c, "base64url")),
       ).toBe(true);
     }
-    for (ttl of [0, 3700000]) await denied();
+    ttl = 1;
+    expect((await read()).id).toBe("11");
+    for (ttl of [-1, 0, 3600001]) await denied();
     ttl = 3500000;
     fail = true;
     await denied();
-    expect(calls.length).toBe(5);
+    expect(calls.length).toBe(7);
     const persisted = await db`select row_to_json(g)::text from forge.github_grants g
       union all select row_to_json(i)::text from forge.github_installations i
       union all select row_to_json(r)::text from forge.github_requests r
@@ -242,6 +264,7 @@ test("LSAC44 read", async () => {
     expect(logs.some((logger) => JSON.stringify(logger.mock.calls).includes(token))).toBe(false);
   } finally {
     for (const logger of logs) logger.mockRestore();
+    clock.mockRestore();
     mock.mockRestore();
   }
 });
@@ -249,7 +272,8 @@ const payload = (action: string) =>
   JSON.stringify({
     action,
     installation: link,
-    repositories_removed: [{ id: 11 }],
+    repositories_removed: action === "removed" ? [{ id: 11 }] : [],
+    repositories_added: action === "added" ? [{ id: 11, full_name: "team/one" }] : [],
   });
 function hook(
   body: string,
@@ -277,6 +301,7 @@ test("LSAC44 hooks", async () => {
   expect((await Promise.all([remove(), remove()])).map((r) => r.status)).toEqual([204, 204]);
   expect(await db`select * from forge.github_deliveries`).toHaveLength(1);
   expect((await hook(body + " ", id)).status).toBe(400);
+  expect(await grants()).toEqual([{ repository_id: two, github_repo_id: "12" }]);
   const added = payload("added");
   expect((await hook(added, undefined, old, added, "installation_repositories")).status).toBe(204);
   expect(await grants()).toEqual([{ repository_id: two, github_repo_id: "12" }]);
