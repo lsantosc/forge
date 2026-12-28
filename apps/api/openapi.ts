@@ -1,3 +1,4 @@
+import { selection } from "./github.js";
 import {
   catalog,
   operations,
@@ -105,16 +106,79 @@ paths[artifactRoute] = {
     ],
     responses: {
       200: { description: "Signed GET URL", content: content(artifactResponse) },
-      400: { description: "invalid_input", content: content(z.strictObject({ code: z.literal("invalid_input") })) },
-      401: { description: "unauthenticated", content: content(z.strictObject({ code: z.literal("unauthenticated") })) },
-      404: { description: "not_found", content: content(z.strictObject({ code: z.literal("not_found") })) },
+      400: {
+        description: "invalid_input",
+        content: content(z.strictObject({ code: z.literal("invalid_input") })),
+      },
+      401: {
+        description: "unauthenticated",
+        content: content(z.strictObject({ code: z.literal("unauthenticated") })),
+      },
+      404: {
+        description: "not_found",
+        content: content(z.strictObject({ code: z.literal("not_found") })),
+      },
       429: {
         description: "rate_limited; includes Retry-After",
         headers: { "Retry-After": { schema: { type: "string", pattern: "^[1-9][0-9]*$" } } },
         content: content(z.strictObject({ code: z.literal("rate_limited") })),
       },
-      503: { description: "unavailable", content: content(z.strictObject({ code: z.literal("unavailable") })) },
+      503: {
+        description: "unavailable",
+        content: content(z.strictObject({ code: z.literal("unavailable") })),
+      },
     },
+  },
+};
+function githubResponses(statuses: number[]) {
+  const errors: Record<number, string> = {
+    400: "invalid_input",
+    401: "unauthenticated",
+    403: "forbidden",
+    404: "not_found",
+    409: "conflict",
+    429: "rate_limited",
+    503: "unavailable",
+  };
+  return Object.fromEntries(
+    statuses.map((status) => {
+      const code = status === 401 && statuses.includes(204) ? "invalid_signature" : errors[status];
+      if (status === 204) return [status, { description: "Accepted" }];
+      return [
+        status,
+        {
+          description: code ?? "Pending",
+          content: content(
+            code
+              ? z.strictObject({ code: z.literal(code) })
+              : z.strictObject({ requestId: uuid, status: z.literal("pending") }),
+          ),
+          ...(status === 429 && { headers: { "Retry-After": { schema: { type: "integer" } } } }),
+        },
+      ];
+    }),
+  );
+}
+paths["/api/organizations/{slug}/github/installations"] = {
+  post: {
+    operationId: "requestGithubInstallation",
+    security: [{ session: [] }],
+    parameters: [{ name: "slug", in: "path", required: true, schema: schema(slug) }],
+    requestBody: { required: true, content: content(selection) },
+    responses: githubResponses([202, 400, 401, 403, 404, 409, 429, 503]),
+  },
+};
+paths["/api/webhooks/github"] = {
+  post: {
+    operationId: "githubWebhook",
+    parameters: ["X-Hub-Signature-256", "X-GitHub-Delivery", "X-GitHub-Event"].map((name) => ({
+      name,
+      in: "header",
+      required: true,
+      schema: { type: "string" },
+    })),
+    requestBody: { required: true, content: content(z.looseObject({})) },
+    responses: githubResponses([204, 400, 401, 429, 503]),
   },
 };
 export const openapi = {
