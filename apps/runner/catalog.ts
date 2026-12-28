@@ -9,11 +9,19 @@ const runner = resolve(
 export const bundled = resolve(runner, "dist/tlc");
 export const distribution = resolve(runner, "../../skills");
 
+// Both files contain only ASCII identifiers, versions and digests. A round
+// trip must preserve every field, including those JSON.parse would overwrite.
+function metadata(path: string) {
+	const raw = readFileSync(path, "utf8");
+	const value = JSON.parse(raw);
+	if (JSON.stringify(value) !== raw.replace(/\s/g, ""))
+		throw Error("INVALID_CONTEXT");
+	return value;
+}
+
 export function releases(dir = distribution) {
-	const manifest = JSON.parse(
-		readFileSync(resolve(dir, "manifest.json"), "utf8"),
-	);
-	const lock = JSON.parse(readFileSync(resolve(dir, "skills.lock"), "utf8"));
+	const manifest = metadata(resolve(dir, "manifest.json"));
+	const lock = metadata(resolve(dir, "skills.lock"));
 	const ids = Object.keys(manifest);
 	if (!ids.length || ids.length !== Object.keys(lock).length)
 		throw Error("INVALID_CONTEXT");
@@ -26,6 +34,7 @@ export function releases(dir = distribution) {
 			!/^\d+\.\d+\.\d+$/.test(version) ||
 			typeof pin?.commit !== "string" ||
 			!/^[a-f0-9]{40}$/.test(pin.commit) ||
+			Object.keys(pin).length !== 2 ||
 			typeof pin.sha256 !== "string" ||
 			!/^[a-f0-9]{64}$/.test(pin.sha256)
 		)

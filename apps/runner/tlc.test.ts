@@ -86,6 +86,11 @@ test("LSAC40 C3 - ids per agent", () => {
 	expect(Object.isFrozen(snapshot.skills)).toBe(true);
 });
 test("LSAC40 C16 - bundled source only", () => {
+	for (const skill of loadSkills()) {
+		const license = skill.files.get("LICENSE");
+		expect(license).toContain(skill.id + " by Tech Leads Club");
+		expect(license).toContain("https://github.com/tech-leads-club");
+	}
 	const project = temp();
 	const dir = `${project}/.codex/skills/tlc-plan`;
 	mkdirSync(dir, { recursive: true });
@@ -599,6 +604,14 @@ test("LSAC40 C23 - verify before publishing", () => {
 	expect(loadSkills(dest)).toEqual(loadSkills());
 });
 test("LSAC40 C24 - reject drift in release metadata", () => {
+	for (const filename of ["manifest.json", "skills.lock"]) {
+		const dir = temp();
+		cpSync(distribution, dir, { recursive: true });
+		const path = resolve(dir, filename);
+		const original = readFileSync(path, "utf8");
+		writeFileSync(path, original.replace("{", '{ "tlc-plan": "2.0.0",'));
+		expect(() => loadSkills(bundled, dir)).toThrow("INVALID_CONTEXT");
+	}
 	for (const change of ["id", "commit", "version", "hash"]) {
 		const dir = temp();
 		cpSync(distribution, dir, { recursive: true });
