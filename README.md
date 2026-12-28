@@ -41,6 +41,9 @@ O Nx compara a base do PR com o merge em HEAD e executa build e testes dos
 projetos afetados na mesma máquina, incluindo consumidores. Sem histórico
 suficiente, executa todos. Os jobs de PostgreSQL e imagem continuam separados.
 
+Para validar as regras de seleção e cache do grafo após mudanças na configuração,
+execute `bun test ./tests/nx.test.ts` na raiz.
+
 Para investigar localmente, use `bun run nx show projects`,
 `bun run nx show project @forge/api --json` ou `bun run nx run @forge/api:build`.
 Para reproduzir a seleção, use `bun run nx affected -t build test --base=origin/main --head=HEAD`.
