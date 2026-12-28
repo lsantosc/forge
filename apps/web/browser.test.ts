@@ -15,6 +15,7 @@ let delayAlpha = false;
 let longTaskKey = false;
 let rejectLogin = false;
 const signInRequests: Array<{ email: string; password: string }> = [];
+let pendingList: { path: string; response: Promise<void> } | undefined;
 const delayedPaths = new Set<string>();
 let failTasks = 0;
 let failRuns = 0;
@@ -70,6 +71,7 @@ async function handleApi(request: Request) {
   const slug = decodeURIComponent(match[1]);
   const path = match[2];
   if (slug === "outsider") return json({ code: "not_found" }, 404);
+  if (pendingList?.path === path && url.searchParams.get("limit") === "20") await pendingList.response;
   if (slug === "alpha" && delayAlpha && path === "projects") await new Promise((resolve) => setTimeout(resolve, 300));
   if (path === "projects") {
     const all = projectItems(slug);
@@ -225,20 +227,26 @@ test("C4 - task key loads runs when title is null", async () => {
 });
 
 test("C5 - each list announces loading in a status region", async () => {
-  delayAlpha = true;
   const page = await browser.newPage();
-  await page.goto(`${webOrigin}/`);
-  await page.getByLabel("E-mail").fill("member@example.org");
-  await page.getByLabel("Senha").fill("correct");
-  await page.getByLabel("Slug da organização").fill("alpha");
-  await page.getByRole("button", { name: "Entrar" }).click();
-  await expect(page.getByRole("status").first()).toHaveText("Carregando…");
-  delayedPaths.add(`projects/${projectId}/tasks`);
-  await page.goto(`${webOrigin}/alpha/projects/${projectId}`);
-  await expect(page.getByRole("status").first()).toHaveText("Carregando…");
-  delayedPaths.add(`projects/${projectId}/tasks/${taskId}/runs`);
-  await page.goto(`${webOrigin}/alpha/projects/${projectId}/tasks/${taskId}`);
-  await expect(page.getByRole("status").first()).toHaveText("Carregando…");
+  await page.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
+  const projectPath = `projects/${projectId}`;
+  const taskPath = `${projectPath}/tasks/${taskId}`;
+  for (const [route, path] of [
+    ["projects", "projects"],
+    [projectPath, `${projectPath}/tasks`],
+    [taskPath, `${taskPath}/runs`],
+  ] as const) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    pendingList = { path, response: promise };
+    try {
+      await page.goto(`${webOrigin}/alpha/${route}`);
+      const list = path === "projects" ? page.getByRole("main") : page.locator("main section");
+      await expect(list.getByRole("status").filter({ hasText: "Carregando…" }).last()).toBeVisible();
+    } finally {
+      pendingList = undefined;
+      resolve();
+    }
+  }
   await page.close();
 });
 
@@ -345,8 +353,8 @@ test("C10 - sign out ends session and returns to login", async () => {
   await page.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
   await page.goto(`${webOrigin}/acme/projects`);
   await page.getByRole("button", { name: "Sair" }).click();
-  expect((await page.context().cookies(webOrigin)).some((cookie) => cookie.name === "session" && cookie.value === "valid")).toBe(false);
   await expect(page.getByRole("heading", { name: "Entrar no Forge" })).toBeVisible();
+  expect((await page.context().cookies(webOrigin)).some((cookie) => cookie.name === "session" && cookie.value === "valid")).toBe(false);
   await page.close();
 });
 
@@ -355,7 +363,7 @@ test("C11 - stale organization response is discarded after slug change", async (
   const page = await browser.newPage();
   await page.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
   await page.goto(`${webOrigin}/alpha/projects`);
-  await expect(page.getByRole("status")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("status")).toBeVisible();
   await page.goto(`${webOrigin}/beta/projects`);
   await expect(page.getByRole("link", { name: "store" })).toBeVisible();
   await expect(page.getByText("Alpha" )).toHaveCount(0);
