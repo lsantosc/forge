@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, jest, test } from "bun:test";
-import { expect as baseExpect } from "@playwright/test";
-import { chromium, type Browser, type Page } from "playwright";
+import { type Browser, chromium, expect as baseExpect, type Page } from "@playwright/test";
 import { spawn, type Subprocess } from "bun";
 
 const projectId = "00000000-0000-4000-8000-000000000001";
