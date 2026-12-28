@@ -6,7 +6,7 @@
     "build": "bun --bun tsc",
     "start": "bun dist/index.js",
     "provision": "bun dist/provision.js",
-    "test": "bun test ../../tests/entry.test.ts"
+    "test": "FORCE_COLOR=0 bun test ../../tests/entry.test.ts"
   },
   "dependencies": {
     "@forge/contracts": "workspace:*",

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "bun install-skills.ts && bun --bun tsc && bun --bun tsc -p tsconfig.test.json",
-    "test": "bun test ./ ../../tests/entry.test.ts"
+    "test": "FORCE_COLOR=0 bun test ./ ../../tests/entry.test.ts"
   },
   "dependencies": { "@forge/artifacts": "workspace:*", "@forge/contracts": "workspace:*" },
   "devDependencies": { "@forge/tsconfig": "workspace:*" }

@@ -1,7 +1,8 @@
 # Forge
 
-Monorepo TypeScript com Bun 1.4.0 e Turborepo. Instale essa versão do Bun
-(com mise, execute `mise install` na raiz). Confira com `bun --version`.
+Monorepo TypeScript com Bun 1.4.0 e Nx. Execute `mise install` na raiz para instalar
+Bun e Node 24.24.0 LTS. Confira com `bun --version` e `node --version`.
+Node executa apenas o CLI local do Nx. Os pacotes continuam usando Bun.
 
 ## Verificação local
 
@@ -11,6 +12,7 @@ Na raiz de um clone limpo, execute na ordem abaixo.
 bun install --frozen-lockfile
 bun run build
 bun run lint
+(cd apps/web && bun run playwright install chromium)
 bun run test
 ```
 
@@ -34,9 +36,17 @@ tem instalação e testes independentes.
 
 ## Pull requests
 
-O job `CI / workspace` executa a sequência acima em Ubuntu 24.04 ao abrir,
-reabrir ou atualizar um PR. A primeira falha interrompe o job. No PR, liste
-os commits por finalidade e registre os comandos e resultados sem credenciais.
+Em Ubuntu 24.04, `CI / workspace` executa lint e o teste do lock em todo PR.
+O Nx compara a base do PR com o merge em HEAD e executa build e testes dos
+projetos afetados na mesma máquina, incluindo consumidores. Sem histórico
+suficiente, executa todos. Os jobs de PostgreSQL e imagem continuam separados.
+
+Para investigar localmente, use `bun run nx show projects`,
+`bun run nx show project @forge/api --json` ou `bun run nx run @forge/api:build`.
+Para reproduzir a seleção, use `bun run nx affected -t build test --base=origin/main --head=HEAD`.
+Builds com saída em dist usam cache local em .nx. O build Next e os testes
+sempre executam quando selecionados. Use `--skipNxCache` para recompilar.
+No PR, liste os commits por finalidade e registre os comandos e resultados sem credenciais.
 
 ## CLI Forge (LSAC-22)
 
