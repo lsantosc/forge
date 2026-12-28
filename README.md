@@ -531,3 +531,13 @@ antes de repetir. O provider não recupera handles após reinício.
 Após o build, rode `bun test ./apps/runner/sandbox.test.ts` como usuário
 sem privilégios. Os testes usam Git real com transporte substituído por
 uma origem temporária, sem conexão externa.
+
+## GitHub App
+
+Aplique `bun run db:migrate`. Use um único App por banco, com Contents somente leitura e Metadata. Configure o webhook JSON em `POST /api/webhooks/github` para installation e installation_repositories. Na API defina `GITHUB_APP_ID` decimal e `GITHUB_WEBHOOK_SECRET`. Durante a rotação mantenha o segredo antigo em `GITHUB_WEBHOOK_SECRET_PREVIOUS`, atualize o GitHub e depois retire o antigo. Reinicie os processos ao alterar o ambiente. Reenvie entregas após 503 ou após Retry-After em 429 (120 chamadas por rota por minuto por processo).
+
+1. Admin autenticado envia `POST /api/organizations/:slug/github/installations` com Origin da API e JSON `{"installationId":"42","repositoryIds":["<UUID local>"]}`. Selecione de 1 a 100 repositórios com URL exata https://github.com/owner/repo. Guarde o requestId da resposta 202.
+2. No host confiável, confirme com o proprietário por canal independente a organização, instalação, conta e seleção. Execute `bun run github:confirm` sem flags com JSON em stdin `{"requestId":"<UUID>","organizationId":"<UUID>","accountId":"7","repositoryIds":["<UUID local>"]}`. Configure DATABASE_URL, GITHUB_APP_ID e GITHUB_APP_PRIVATE_KEY (PEM RSA) no host. Para repos privados forneça também GITHUB_METADATA_TOKEN com apenas leitura de metadados nos repos selecionados, pois a verificação do ID precede a emissão do token de instalação. Saída 0 ativa e substitui a seleção, 2 indica divergência e 1 indisponibilidade.
+3. O serviço interno `readGithubMetadata` em apps/api/github.ts usa a mesma configuração do host e retorna apenas ID, URL e visibilidade. Não repasse o ambiente do host a agentes. Para rotacionar o PEM, instale a nova chave, reinicie o serviço e só então retire a antiga no GitHub. Suspensão exige nova solicitação e confirmação após reativação. Exclusão é definitiva.
+
+Execute `bun run test:db` com TEST_DATABASE_URL apontando para PostgreSQL 17 com permissão de criar bancos. A suíte simula o GitHub, gera chaves efêmeras e não exige credenciais reais.

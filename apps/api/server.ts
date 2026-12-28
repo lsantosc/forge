@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { mountGithub } from "./github-http.js";
 import { mountCatalog } from "./catalog-http.js";
 import { authorization } from "./authorization.js";
 import { mountArtifacts } from "./artifacts-http.js";
@@ -42,6 +43,7 @@ export async function createApi(
   });
   const authorize = authorization(auth, db, config.BETTER_AUTH_URL);
   mountCatalog(app, authorize);
+  mountGithub(app, authorize, db, env);
   mountArtifacts(app, authorize, new ArtifactService(db, artifactObjects));
   return {
     app,
