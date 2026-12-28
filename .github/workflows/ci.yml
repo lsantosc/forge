@@ -24,6 +24,15 @@ jobs:
         run: bun run playwright install --with-deps chromium
       - run: bun run test
 
+  runner-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/test-runner-image.sh
+
   database:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -1,0 +1,14 @@
+{
+  "tlc-discover": {
+    "commit": "f9cc3808b6da103c09e755986b4cf8df7ae6dbe6",
+    "sha256": "145071aed4006b85c4a7976e024cedacc63c9aaf67722a782bcd3cfbf658dbef"
+  },
+  "tlc-plan": {
+    "commit": "f69e6154b3ac900ea661687479b407cc1be9d4a9",
+    "sha256": "5029b29c76a22dd75a01c21492133bcaea3ce727e6e895beb7ce0850d08bc98a"
+  },
+  "tlc-implement": {
+    "commit": "f69e6154b3ac900ea661687479b407cc1be9d4a9",
+    "sha256": "d2fec55b670c92e86097e93da65d1eb8fcac82772cec6e34feba1bf1d5b8429b"
+  }
+}
