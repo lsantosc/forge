@@ -1,5 +1,6 @@
 import { test, expect, afterEach } from "bun:test";
 import {
+	existsSync,
 	mkdtempSync,
 	cpSync,
 	rmSync,
@@ -13,6 +14,8 @@ import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { compileTlc, loadSkills, sha } from "./skills.js";
 
+import { bundled, distribution } from "./catalog.js";
+import { installSkills } from "./install-skills.js";
 const root = resolve(import.meta.dir, "../..");
 const yaml = readFileSync(`${root}/examples/workflows/feature.yaml`, "utf8");
 const policy = {
@@ -50,14 +53,14 @@ test("LSAC40 C2 - invalid inventory", () => {
 		"tlc-plan/unlisted",
 	]) {
 		const dir = temp();
-		cpSync(`${root}/tlc`, dir, { recursive: true });
+		cpSync(`${bundled}`, dir, { recursive: true });
 		if (path.endsWith("format.md")) rmSync(`${dir}/${path}`);
 		else appendFileSync(`${dir}/${path}`, "extra");
 		expect(() => loadSkills(dir)).toThrow("INVALID_CONTEXT");
 	}
 	const duplicate = temp();
-	cpSync(`${root}/tlc`, duplicate, { recursive: true });
-	cpSync(`${root}/tlc/tlc-plan`, `${duplicate}/copy`, { recursive: true });
+	cpSync(`${bundled}`, duplicate, { recursive: true });
+	cpSync(`${bundled}/tlc-plan`, `${duplicate}/copy`, { recursive: true });
 	expect(() => loadSkills(duplicate)).toThrow("INVALID_CONTEXT");
 	const bad = {
 		ok: false as const,
@@ -379,7 +382,7 @@ function publication(agent = "discover") {
 	};
 }
 const sample = (file: string) =>
-	readFileSync(`${root}/tlc/tlc-implement/scripts/fixtures/${file}`, "utf8");
+	readFileSync(`${bundled}/tlc-implement/scripts/fixtures/${file}`, "utf8");
 test("LSAC40 C10 - discovery report", async () => {
 	const pending = publication();
 	pending.write(design, "## Verdict\nPending human decision");
@@ -568,4 +571,45 @@ test("LSAC40 C15 - documented local example", () => {
 			.map((s) => s.id)
 			.sort(),
 	).toEqual(["tlc-discover", "tlc-implement", "tlc-plan"]);
+});
+
+test("LSAC40 C23 - verify before publishing", () => {
+	const dest = `${temp()}/tlc`;
+	const populate = (dir: string) => cpSync(bundled, dir, { recursive: true });
+	expect(() =>
+		installSkills(dest, (dir) => {
+			populate(dir);
+			appendFileSync(`${dir}/tlc-plan/SKILL.md`, "wrong");
+		}),
+	).toThrow("INVALID_CONTEXT");
+	expect(existsSync(dest)).toBe(false);
+	installSkills(dest, populate);
+	expect(loadSkills(dest)).toEqual(loadSkills());
+	installSkills(dest, () => {
+		throw Error("unexpected network");
+	});
+	appendFileSync(`${dest}/tlc-plan/SKILL.md`, "wrong");
+	expect(() =>
+		installSkills(dest, () => {
+			throw Error("offline");
+		}),
+	).toThrow();
+	expect(() => loadSkills(dest)).toThrow("INVALID_CONTEXT");
+	installSkills(dest, populate);
+	expect(loadSkills(dest)).toEqual(loadSkills());
+});
+test("LSAC40 C24 - reject drift in release metadata", () => {
+	for (const change of ["id", "commit", "version", "hash"]) {
+		const dir = temp();
+		cpSync(distribution, dir, { recursive: true });
+		const lock = JSON.parse(readFileSync(`${dir}/skills.lock`, "utf8"));
+		const manifest = JSON.parse(readFileSync(`${dir}/manifest.json`, "utf8"));
+		if (change === "id") delete lock["tlc-plan"];
+		if (change === "commit") lock["tlc-plan"].commit = "deadbeef";
+		if (change === "version") manifest["tlc-plan"] = "9.9.9";
+		if (change === "hash") lock["tlc-plan"].sha256 = "0".repeat(64);
+		writeFileSync(`${dir}/skills.lock`, JSON.stringify(lock));
+		writeFileSync(`${dir}/manifest.json`, JSON.stringify(manifest));
+		expect(() => loadSkills(bundled, dir)).toThrow("INVALID_CONTEXT");
+	}
 });

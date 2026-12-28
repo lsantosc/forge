@@ -547,12 +547,18 @@ repos Git temporários nas três fases, inclusive uma cópia adulterada do catá
 Para provar retenção e acesso, execute `bun run test:db` com TEST_DATABASE_URL
 apontando ao PostgreSQL 17 de testes com permissão de criar bancos.
 
-Distribua o diretório `tlc/` junto com o runner. As cópias de Tech Leads Club
-(CC-BY-4.0) são tlc-discover 0.8.0, tlc-plan 1.1.1 e tlc-implement 1.2.0.
-Ao atualizar, revise instruções, licença, referências e scripts. Atualize em
-`apps/runner/skills.ts` o SHA-256 de JSON compacto UTF-8 dos pares
+O [ADR 001](docs/adr/001-distribuicao-de-skills.md) descreve a distribuição
+e o [guia da imagem](docs/infraestrutura-runner.md) cobre build e rollback.
+O build busca revisões do [catálogo Tech Leads Club](https://github.com/tech-leads-club/agent-skills)
+(CC-BY-4.0) via Git, com acesso à rede no primeiro uso. O catálogo gerado
+em `apps/runner/dist/tlc` é verificado offline em cada inicialização.
+O [manifesto](skills/manifest.json) seleciona tlc-discover 0.8.0, tlc-plan
+1.1.1 e tlc-implement 1.2.0. O [lock](skills/skills.lock) fixa o commit e
+o SHA-256 de JSON compacto UTF-8 dos pares
 [caminho POSIX relativo, SHA-256 hex minúsculo dos bytes], ordenados por
-caminho em bytes UTF-8. Não escreva caches Python nesses diretórios.
+caminho em bytes UTF-8, incluindo a atribuição LICENSE gerada pelo instalador.
+Não escreva caches Python nesses diretórios.
+
 Use `compileTlc` para resolver os pacotes. INVALID_CONTEXT rejeita o catálogo
 inválido e SKILL_MISMATCH impede usar outro pacote após a compilação.
 
