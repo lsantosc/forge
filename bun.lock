@@ -31,8 +31,12 @@
     },
     "apps/cli": {
       "name": "@forge/cli",
+      "bin": {
+        "forge": "dist/forge.js",
+      },
       "dependencies": {
         "@forge/contracts": "workspace:*",
+        "zod": "4.6.7",
       },
       "devDependencies": {
         "@forge/tsconfig": "workspace:*",

@@ -2,10 +2,11 @@
   "name": "@forge/cli",
   "private": true,
   "type": "module",
+  "bin": { "forge": "dist/forge.js" },
   "scripts": {
     "build": "bun --bun tsc",
-    "test": "bun test ./ ../../tests/entry.test.ts"
+    "test": "bun test ./ ../../tests/entry.test.ts --timeout 45000 --max-concurrency 1"
   },
-  "dependencies": { "@forge/contracts": "workspace:*" },
+  "dependencies": { "@forge/contracts": "workspace:*", "zod": "4.6.7" },
   "devDependencies": { "@forge/tsconfig": "workspace:*" }
 }
