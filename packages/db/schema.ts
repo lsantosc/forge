@@ -225,6 +225,31 @@ export const steps = forge.table(
   ],
 );
 
+export const artifacts = forge.table(
+  "artifacts",
+  {
+    ...entity(),
+    step_id: uuid().notNull(),
+    kind: text().notNull(),
+    key: text().notNull(),
+    sha256: text().notNull(),
+    size: bigint({ mode: "number" }).notNull(),
+    status: text().notNull(),
+    object_key: text().notNull(),
+    expires_at: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    scoped(t),
+    parent(t, t.step_id, steps),
+    unique().on(t.organization_id, t.step_id, t.kind, t.key),
+    index("artifact_expiry").on(t.expires_at),
+    check("artifact_kind", sql`${t.kind} in ('plan','diff','log','report','checkpoint')`),
+    check("artifact_sha256", sql`${t.sha256} ~ '^[a-f0-9]{64}$'`),
+    check("artifact_size", sql`${t.size} >= 0`),
+    check("artifact_status", sql`${t.status} in ('pending','ready','expired','removed')`),
+  ],
+);
+
 export const sessions = forge.table("sessions", { ...entity(), step_id: uuid().notNull() }, (t) => [
   scoped(t),
   parent(t, t.step_id, steps),
