@@ -164,6 +164,16 @@ test("LSAC46 C2 passed", async () => {
 test("LSAC46 C3 passed", async () => {
   await check("DELETE", `${project(foreign)}/linear`, 404, undefined, "not_found");
   await check("POST", `${project(foreign)}/linear/imports`, 404, input(), "not_found");
+  const denied = await fetch(
+    `${base}/api/organizations/other-linear${project(foreign)}/linear/imports`,
+    {
+      method: "POST",
+      headers: { origin, cookie, "content-type": "application/json" },
+      body: JSON.stringify(input()),
+    },
+  );
+  expect(denied.status).toBe(404);
+  expect(await denied.json()).toEqual({ code: "not_found" });
   expect(calls).toBe(0);
 });
 test("LSAC46 C4 passed", async () => {
@@ -194,12 +204,24 @@ test("LSAC46 C5 passed", async () => {
   expect(await snapshot()).toEqual(before);
 });
 test("LSAC46 C6 passed", async () => {
+  const before = await snapshot();
   pages = [[comment()], []];
   hook = async (n) => {
-    if (n) return Response.json({ data: {}, errors: [{ message: "partial" }] });
+    if (n)
+      return Response.json({
+        data: {
+          organization: { id: workspace },
+          issue: {
+            ...current,
+            comments: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
+          },
+        },
+        errors: [{ message: "partial", extensions: { code: "FORBIDDEN" } }],
+      });
   };
   await post(502, "linear_error");
   expect(calls).toBe(2);
+  expect(await snapshot()).toEqual(before);
   hook = async () => Response.json({ errors: [{}] });
   await check("PUT", path, 502, mapping, "linear_error");
   hook = async () =>
@@ -386,8 +408,22 @@ test("LSAC46 C20 passed", async () => {
       createdAt: "2026-11-30T12:00:00.000Z",
     },
     reply = { ...comment(), parentId: root.id };
-  pages = [[root], [root, reply]];
+  pages = [
+    [root],
+    [
+      {
+        ...root,
+        id: root.id.toUpperCase(),
+        user: { ...root.user, id: root.user.id.toUpperCase() },
+      },
+      { ...reply, parentId: root.id.toUpperCase() },
+    ],
+  ];
   const task = await post();
+  const firstPage = await get(`${comments(task.id)}?limit=1`);
+  expect(firstPage.nextCursor).toBe(root.id);
+  const secondPage = await get(`${comments(task.id)}?after=${firstPage.nextCursor}`);
+  expect(secondPage.items.map((entry: { id: string }) => entry.id)).toEqual([reply.id]);
   const { user, ...rest } = root;
   expect(await get(comments(task.id))).toEqual({
     items: [
@@ -408,13 +444,19 @@ test("LSAC46 C21 passed", async () => {
   const local = await check("POST", `${project(p)}/tasks`, 201, { key: "local" });
   const empty = await post();
   current = issue();
-  pages = [Array.from({ length: 21 }, comment)];
+  const sameTime = Array.from({ length: 20 }, comment);
+  const earliest = {
+    ...comment(),
+    id: "ffffffff-ffff-4fff-bfff-ffffffffffff",
+    createdAt: "2025-01-01T01:00:00+01:00",
+  };
+  pages = [[...sameTime, earliest]];
   const task = await post(),
     route = comments(task.id);
   await role("reader");
   for (const t of [empty, local])
     expect(await get(comments(t.id))).toEqual({ items: [], nextCursor: null });
-  const ids = pages[0].map((c) => c.id).sort(),
+  const ids = [earliest.id, ...sameTime.map((c) => c.id).sort()],
     page = await get(route);
   expect(page.items.map((c: { id: string }) => c.id)).toEqual(ids.slice(0, 20));
   expect(page.nextCursor).toBe(ids[19]);
@@ -428,7 +470,9 @@ test("LSAC46 C21 passed", async () => {
   await check("GET", route.replace(p, q), 404, undefined, "not_found");
 });
 test("LSAC46 C22 passed", async () => {
-  const docs = await Bun.file(`${import.meta.dir}/../../README.md`).text();
+  const docs = (await Bun.file(`${import.meta.dir}/../../README.md`).text())
+    .split("## Importar issues do Linear (LSAC-46)")[1]
+    .split("\n## ")[0];
   for (const term of [
     "FORGE_LINEAR_",
     "linear_connections",
@@ -449,4 +493,24 @@ test("LSAC46 C22 passed", async () => {
     ["/tasks/{taskId}/linear/comments", "get"],
   ])
     expect(spec.paths[root + suffix][method]).toBeDefined();
+  const endpoint = spec.paths[`${root}/linear/imports`].post;
+  expect(endpoint["x-roles"]).toEqual(["admin", "operator"]);
+  expect(Object.keys(endpoint.responses)).toEqual([
+    "200",
+    "201",
+    "400",
+    "401",
+    "403",
+    "404",
+    "409",
+    "500",
+    "502",
+    "503",
+  ]);
+  expect(docs).toContain("bun run db:migrate");
+  expect(docs).toContain("bun run test:db");
+  expect(docs).toContain(
+    "INSERT INTO forge.linear_connections (organization_id, workspace_id, secret_ref)",
+  );
+  expect(docs).toContain("FORGE_LINEAR_ACME_V2");
 });

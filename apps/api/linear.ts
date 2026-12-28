@@ -18,7 +18,8 @@ const issueQuery = `query ForgeIssue($id:String!, $after:String){
  }
 }`;
 const text = z.string().refine((s) => !s.includes("\0"));
-const entity = z.object({ id: uuid });
+const remoteId = uuid.toLowerCase();
+const entity = z.object({ id: remoteId });
 const author = entity.extend({ name: text });
 const issuePage = entity.extend({
   identifier: text.regex(/^\S+$/),
@@ -28,7 +29,7 @@ const issuePage = entity.extend({
   comments: z.object({
     nodes: z.array(
       entity.extend({
-        parentId: uuid.nullable(),
+        parentId: remoteId.nullable(),
         body: text,
         createdAt: z.iso.datetime({ offset: true }),
         user: author.nullable(),
@@ -99,6 +100,7 @@ export async function readLinear(
     if (!parsed.success) throw invalid();
     const { errors, data } = parsed.data;
     if (errors?.length) {
+      if (data?.issue || data?.project) throw invalid();
       if (errors.some((e) => e.extensions?.code === "RATELIMITED")) throw unavailable();
       if (
         errors.some(
