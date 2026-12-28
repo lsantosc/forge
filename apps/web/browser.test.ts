@@ -17,7 +17,7 @@ let rejectLogin = false;
 const signInRequests: Array<{ email: string; password: string }> = [];
 let pendingList: { path: string; response: Promise<void> } | undefined;
 const delayedPaths = new Set<string>();
-let failTasks = 0;
+let failTasks = false;
 let failRuns = 0;
 const calls = new Map<string, number>();
 const expect = baseExpect.configure({ timeout: 15_000 });
@@ -84,10 +84,7 @@ async function handleApi(request: Request) {
   if (path === `projects/${projectId}`) return json(project());
   if (path === `projects/${projectId}/tasks`) {
     if (delayedPaths.has(path)) await new Promise((resolve) => setTimeout(resolve, 300));
-    if (failTasks > 0) {
-      failTasks -= 1;
-      return json({ code: "unavailable" }, 503);
-    }
+    if (failTasks) return json({ code: "unavailable" }, 503);
     const taskCount = slug === "many" ? 21 : slug === "exact20" ? 20 : slug === "many41" ? 41 : 0;
     const all = slug === "empty" ? [] : taskCount ? Array.from({ length: taskCount }, (_, index) => ({ ...task(`TASK-${index + 1}`), id: uuid(index + 101) })) : [task(longTaskKey ? "K".repeat(200) : "OPS-1")];
     const limit = Number(url.searchParams.get("limit") ?? 20);
@@ -174,7 +171,7 @@ beforeEach(() => {
   longTaskKey = false;
   rejectLogin = false;
   delayedPaths.clear();
-  failTasks = 0;
+  failTasks = false;
   failRuns = 0;
   signInRequests.length = 0;
   calls.clear();
@@ -324,14 +321,18 @@ test("C8 - null cursor hides load more", async () => {
 });
 
 test("C9 - retry reloads only the failed list", async () => {
-  failTasks = 2;
+  failTasks = true;
   const page = await browser.newPage();
   await page.context().addCookies([{ name: "session", value: "valid", domain: "127.0.0.1", path: "/" }]);
   await page.goto(`${webOrigin}/acme/projects/${projectId}`);
   await expect(page.locator('p[role="alert"]')).toContainText("tarefas");
   const projectReads = calls.get(`GET /api/organizations/acme/projects/${projectId}`) ?? 0;
+  const tasksPath = `GET /api/organizations/acme/projects/${projectId}/tasks`;
+  const taskListReads = calls.get(tasksPath) ?? 0;
+  failTasks = false;
   await page.getByRole("button", { name: "Tentar novamente" }).click();
   await expect(page.getByRole("link", { name: "OPS-1" })).toBeVisible();
+  expect(calls.get(tasksPath) ?? 0).toBeGreaterThan(taskListReads);
   expect(calls.get(`GET /api/organizations/acme/projects/${projectId}`) ?? 0).toBe(projectReads);
   failRuns = 1;
   await page.goto(`${webOrigin}/acme/projects/${projectId}/tasks/${taskId}`);
