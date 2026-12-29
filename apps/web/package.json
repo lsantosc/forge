@@ -1,5 +1,6 @@
 {
   "name": "@forge/web",
+  "nx": { "targets": { "build": { "cache": false } } },
   "private": true,
   "type": "module",
   "scripts": {

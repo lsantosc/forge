@@ -5,14 +5,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends git python3 ca-
 WORKDIR /app
 
 FROM base AS build
+COPY --from=node:24.24.0-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 COPY skills/ skills/
 COPY apps/runner/catalog.ts apps/runner/install-skills.ts apps/runner/
 RUN bun apps/runner/install-skills.ts
-COPY package.json bun.lock turbo.json ./
+COPY package.json bun.lock nx.json ./
 COPY scripts/check-lock.ts scripts/
 COPY apps/ apps/
 COPY packages/ packages/
-RUN bun install --frozen-lockfile && bun --bun turbo run build --filter=@forge/runner \
+RUN bun install --frozen-lockfile && bun run nx run @forge/runner:build \
     && bun build apps/runner/index.ts --target=bun --outfile=apps/runner/dist/index.js
 
 FROM base
