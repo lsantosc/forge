@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 revision=${1:-$(git rev-parse HEAD)}
-[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo 'SHA de imagem inválido para a operação.' >&2; exit 1; }
 control="forge-control-plane:$revision"
 web="forge-web:$revision"
 runner="forge-runner:$revision"

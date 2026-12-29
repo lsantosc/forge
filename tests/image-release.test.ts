@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -48,6 +48,7 @@ type Step = {
 	with?: Record<string, string>;
 };
 type Job = {
+	services?: Record<string, { image: string }>;
 	uses?: string;
 	with?: Record<string, unknown>;
 	steps: Step[];
@@ -87,10 +88,45 @@ test("workspace gates", async () => {
 			step.run?.includes("ci-workspace.sh"),
 		)?.env?.BASE_SHA,
 	).toBe("${{ github.event.pull_request.base.sha }}");
-	const workspace = await read("scripts/ci-workspace.sh");
-	expect(workspace).toContain("command=(run-many)");
-	expect(workspace).toContain('command=(affected "${selection[@]}")');
-	expect(workspace).toContain("playwright install --with-deps chromium");
+	const dir = scratch();
+	const git = join(dir, "git");
+	await Bun.write(git, '#!/bin/bash\ntest "$HISTORY" = valid\n');
+	chmodSync(git, 0o755);
+	const bun = join(dir, "bun");
+	await Bun.write(
+		bun,
+		`#!/bin/bash
+if [[ "$3" == show ]]; then
+  echo '["@forge/web"]'
+else
+  echo "$*"
+fi
+`,
+	);
+	chmodSync(bun, 0o755);
+	mkdirSync(join(dir, "apps/web"), { recursive: true });
+	for (const [base, history, selection] of [
+		["", "valid", "run nx run-many -t build test --output-style=static"],
+		[
+			revision,
+			"missing",
+			"run nx run-many -t build test --output-style=static",
+		],
+		[
+			revision,
+			"valid",
+			`run nx affected --base=${revision} --head=HEAD -t build test --output-style=static`,
+		],
+	]) {
+		const result = run("ci-workspace.sh", [], dir, {
+			BASE_SHA: base,
+			HISTORY: history,
+		});
+		expect(result.status, result.output).toBe(0);
+		expect(result.output.trim().split("\n").at(-1)).toBe(selection);
+		expect(result.output).toContain("playwright install --with-deps chromium");
+	}
+	expect(ci.jobs.database.services?.postgres.image).toBe("postgres:17");
 	expect(
 		ci.jobs.database.steps.some((step) =>
 			step.run?.includes("bun run test:db"),
@@ -188,7 +224,7 @@ const vuln = (Severity: string, FixedVersion: string) => ({
 	Severity,
 	FixedVersion,
 });
-async function scan(findings: unknown[], mode = "") {
+async function scan(findings: unknown, mode = "") {
 	const dir = scratch();
 	await mock(
 		dir,
@@ -228,15 +264,49 @@ test("reports nonblocking findings", async () => {
 test("rejects failed scans", async () => {
 	for (const mode of ["failure", "incomplete"])
 		expect((await scan([], mode)).status).toBe(1);
+	for (const invalid of [
+		false,
+		[{ ...vuln("HIGH", "2"), FixedVersion: false }],
+	]) {
+		const result = await scan(invalid);
+		expect(result.status, result.output).toBe(1);
+		expect(result.output).toContain("Relatório Trivy incompleto");
+	}
 });
 
-async function registry(options: { existing?: string[]; mode?: string } = {}) {
+async function registry(
+	options: {
+		existing?: string[];
+		mode?: string;
+		phase?: "prepare" | "publish";
+	} = {},
+) {
 	const dir = scratch();
 	const summary = join(dir, "summary");
 	const state = join(dir, "state");
 	await Bun.write(state, JSON.stringify(options.existing ?? []));
 	await mock(dir, "git", "console.log(process.env.REVISION);");
-	await mock(dir, "curl", 'console.log("403");');
+	await mock(
+		dir,
+		"curl",
+		`
+    const args = process.argv.slice(2);
+    const url = args.at(-1);
+    if (args.includes("--netrc-file")) console.log('{"token":"fixture-bearer"}');
+    else if (url.includes("/tags/list")) {
+      const inaccessible = process.env.MODE === "hidden" && url.includes("forge-web");
+      await Bun.write(args[args.indexOf("--output")+1], JSON.stringify({
+        errors:[{code:inaccessible ? "DENIED" : "NAME_UNKNOWN"}],
+      }));
+      console.log(inaccessible ? "403" : "404");
+    } else console.log("403");
+  `,
+	);
+	mkdirSync(join(dir, "scripts"));
+	await Bun.write(
+		join(dir, "scripts/build-images.sh"),
+		'printf "%s\\n" "$2" >>builds',
+	);
 	for (const executable of ["gh", "docker"])
 		await mock(
 			dir,
@@ -270,7 +340,11 @@ async function registry(options: { existing?: string[]; mode?: string } = {}) {
       }
     } else {
       const [action, arg] = args;
-      if (action === "login" || action === "tag" || action === "pull") {
+      if (action === "tag") {
+        appendFileSync("tags", args.slice(1).join(" ") + "\\n");
+        process.exit(0);
+      }
+      if (action === "login" || action === "pull") {
         if (action === "pull") {
           appendFileSync("pulls", args.at(-1) + "\\n");
           console.log("Digest: " + (name === "web" && mode === "wrong-digest" ? "sha256:" + "f".repeat(64) : digest));
@@ -278,18 +352,27 @@ async function registry(options: { existing?: string[]; mode?: string } = {}) {
         process.exit(0);
       }
       if (action === "--config") {
-        console.error("denied");
+        appendFileSync("anonymous-pulls", args.at(-1) + "\\n");
+        if (name === "web" && mode === "anonymous-success") process.exit(0);
+        console.error(name === "web" && mode === "anonymous-timeout" ? "connection timed out" : "denied");
         process.exit(1);
       }
       if (action === "image" && arg === "inspect") {
-        const differs = mode === "different" && args.at(-1).startsWith("ghcr.io/") && name === "web";
+        const inspected = args.at(-1);
+        const differs = name === "web" && (
+          (mode === "different" && inspected.startsWith("ghcr.io/")) ||
+          (mode === "pinned-id" && inspected.includes("@"))
+        );
         console.log(JSON.stringify([{
           Id:"sha256:" + (differs ? "f" : "abcdef"[index]).repeat(64),
-          Os:"linux", Architecture:"amd64", RepoDigests:[ref + "@" + digest],
-          Config:{Labels:{"org.opencontainers.image.source":${JSON.stringify(source)}, "org.opencontainers.image.revision":revision}},
+          Os:"linux", Architecture:name === "web" && mode === "platform" ? "arm64" : "amd64",
+          Config:{Labels:{"org.opencontainers.image.source":${JSON.stringify(source)}, "org.opencontainers.image.revision":name === "web" && mode === "revision" ? "0".repeat(40) : revision}},
         }]));
       } else if (action === "push") {
         if (name === "web" && mode === "partial") process.exit(1);
+        const tags = await Bun.file("tags").text();
+        const testedId = "sha256:" + "abcdef"[index].repeat(64);
+        if (!tags.split("\\n").includes(testedId + " " + ref + ":" + revision)) process.exit(3);
         appendFileSync("pushes", name + "\\n");
         state.push(name);
         await Bun.write(process.env.STATE, JSON.stringify(state));
@@ -298,13 +381,18 @@ async function registry(options: { existing?: string[]; mode?: string } = {}) {
     }
   `,
 		);
-	const result = run("image-registry.sh", ["publish", revision], dir, {
-		GH_TOKEN: "fixture",
-		REVISION: revision,
-		STATE: state,
-		MODE: options.mode ?? "",
-		GITHUB_STEP_SUMMARY: summary,
-	});
+	const result = run(
+		"image-registry.sh",
+		[options.phase ?? "publish", revision],
+		dir,
+		{
+			GH_TOKEN: "fixture",
+			REVISION: revision,
+			STATE: state,
+			MODE: options.mode ?? "",
+			GITHUB_STEP_SUMMARY: summary,
+		},
+	);
 	const readFixture = async (file: string) => {
 		const fixture = Bun.file(join(dir, file));
 		return (await fixture.exists()) ? await fixture.text() : "";
@@ -314,6 +402,9 @@ async function registry(options: { existing?: string[]; mode?: string } = {}) {
 		manifest: await readFixture(`forge-images-${revision}.json`),
 		pushes: (await readFixture("pushes")).trim().split("\n").filter(Boolean),
 		pulls: await readFixture("pulls"),
+		anonymousPulls: await readFixture("anonymous-pulls"),
+		tags: await readFixture("tags"),
+		builds: await readFixture("builds"),
 		summary: await readFixture("summary"),
 	};
 }
@@ -339,29 +430,57 @@ test("publishes tested image identities", async () => {
 	for (const { tag, digest } of Object.values(expected)) {
 		expect(result.summary).toContain(`\`${tag}\` → \`${digest}\``);
 		expect(result.pulls).toContain(digest);
+		expect(result.anonymousPulls).toContain(digest);
 	}
 });
 
 test("rejects unsafe registry state", async () => {
-	for (const mode of ["public", "forbidden", "different", "wrong-digest"]) {
+	for (const mode of [
+		"public",
+		"forbidden",
+		"hidden",
+		"different",
+		"pinned-id",
+		"wrong-digest",
+		"platform",
+		"revision",
+	]) {
 		const result = await registry({
 			mode,
-			existing: ["different", "wrong-digest"].includes(mode) ? ["web"] : [],
+			existing: ["different", "pinned-id", "wrong-digest"].includes(mode)
+				? ["web"]
+				: [],
 		});
 		expect(result.status, result.output).toBe(1);
 		expect(result.pushes, result.output).toEqual([]);
 		expect(result.manifest).toBe("");
 	}
-});
+	for (const mode of ["anonymous-success", "anonymous-timeout"]) {
+		const result = await registry({ mode, existing: names });
+		expect(result.status, result.output).toBe(1);
+		expect(result.pushes).toEqual([]);
+		expect(result.manifest).toBe("");
+		expect(result.anonymousPulls).toContain(`${path("web")}@${digest(1)}`);
+	}
+}, 30_000);
 
 test("resumes without overwrites", async () => {
-	const result = await registry({ existing: ["control-plane", "runner"] });
+	const existing = ["control-plane", "runner"];
+	const prepared = await registry({ existing, phase: "prepare" });
+	expect(prepared.status, prepared.output).toBe(0);
+	expect(prepared.builds.trim()).toBe("web");
+	expect(prepared.pushes).toEqual([]);
+	expect(prepared.tags.trim().split("\n")).toEqual([
+		`${path("control-plane")}@${digest(0)} forge-control-plane:${revision}`,
+		`${path("runner")}@${digest(2)} forge-runner:${revision}`,
+	]);
+	const result = await registry({ existing });
 	expect(result.status, result.output).toBe(0);
 	expect(result.pushes, result.output).toEqual(["web"]);
 	expect(JSON.parse(result.manifest).images.runner.digest).toBe(
 		`${path("runner")}@${digest(2)}`,
 	);
-});
+}, 30_000);
 
 test("rejects partial publication", async () => {
 	const result = await registry({ mode: "partial" });
@@ -384,5 +503,12 @@ test("documents digest consumption", async () => {
 		"Go-live",
 	])
 		expect(runbook).toContain(entry);
+	expect(
+		runbook.split("\n").filter((line) => line.startsWith("docker pull ")),
+	).toEqual([
+		`docker pull "$(jq -er '.images["control-plane"].digest' "$manifest")"`,
+		`docker pull "$(jq -er '.images.web.digest' "$manifest")"`,
+		`docker pull "$(jq -er '.images.runner.digest' "$manifest")"`,
+	]);
 	expect(await read("README.md")).toContain("docs/publicacao-imagens.md");
 });

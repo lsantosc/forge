@@ -2,7 +2,7 @@
 set -euo pipefail
 revision=${1:?Informe o SHA completo do checkout}
 shift
-[[ "$revision" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$revision" ]]
+[[ "$revision" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$revision" ]] || { echo 'SHA de imagem inválido para a operação.' >&2; exit 1; }
 if [[ $# -eq 0 ]]; then set -- control-plane web runner; fi
 for image in "$@"; do
   case "$image" in

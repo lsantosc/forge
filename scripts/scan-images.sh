@@ -2,7 +2,7 @@
 set -euo pipefail
 revision=${1:?Informe o SHA completo das imagens}
 directory=${2:?Informe o diretório de saída}
-[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo 'SHA de imagem inválido para a operação.' >&2; exit 1; }
 mkdir -p "$directory"
 trivy --version
 failed=0
@@ -15,12 +15,15 @@ for image in control-plane web runner; do
     failed=1
     continue
   fi
-  if ! jq -e '.SchemaVersion == 2 and
+  if ! jq -es 'length == 1 and (.[0] | .SchemaVersion == 2 and
     (.Results | type == "array" and length > 0 and all(
-      (.Target | type == "string") and ((.Vulnerabilities // []) | type == "array" and all(
-        (.Severity | type == "string") and ((.FixedVersion // "") | type == "string")
-      ))
-    ))' "$report" >/dev/null; then
+      (.Target | type == "string" and length > 0) and
+      (.Vulnerabilities | . == null or (type == "array" and all(
+        (.VulnerabilityID | type == "string" and length > 0) and
+        (.Severity | IN("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL")) and
+        (.FixedVersion | . == null or type == "string")
+      )))
+    )))' "$report" >/dev/null; then
     echo "Relatório Trivy incompleto: $ref" >&2
     failed=1
     continue

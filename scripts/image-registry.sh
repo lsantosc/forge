@@ -2,8 +2,8 @@
 set -euo pipefail
 mode=${1:?Informe prepare ou publish}
 revision=${2:?Informe o SHA completo}
-[[ "$mode" == prepare || "$mode" == publish ]]
-[[ "$revision" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$revision" ]]
+[[ "$mode" == prepare || "$mode" == publish ]] || exit 1
+[[ "$revision" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$revision" ]] || { echo 'SHA de imagem inválido para a operação.' >&2; exit 1; }
 : "${GH_TOKEN:?GITHUB_TOKEN obrigatório}"
 source=https://github.com/lsantosc/forge
 registry=ghcr.io/lsantosc
@@ -15,6 +15,8 @@ anonymous="$work/anonymous"
 mkdir -p "$DOCKER_CONFIG" "$anonymous"
 printf '%s\n' '{"auths":{"ghcr.io":{}}}' >"$DOCKER_CONFIG/config.json"
 cp "$DOCKER_CONFIG/config.json" "$anonymous/config.json"
+actor=${GITHUB_ACTOR:-lsantosc}
+printf 'machine ghcr.io login %s password %s\n' "$actor" "$GH_TOKEN" >"$work/netrc"
 manifest="forge-images-$revision.json"
 if [[ "$mode" == publish ]]; then rm -f "$manifest"; fi
 
@@ -44,25 +46,48 @@ package_private() {
   esac
 }
 
+versions_digest() {
+  local name=$1
+  # A successful authorized list with no matching tag is the absence signal for an existing package.
+  gh api --paginate --slurp "/users/lsantosc/packages/container/forge-$name/versions?per_page=100" 2>/dev/null |
+    jq -er --arg revision "$revision" '
+      if type != "array" or length == 0 or any(.[]; type != "array") or
+        any(.[][]; (.metadata.container.tags | type) != "array") then error("invalid package versions") else
+        [.[][] | select(.metadata.container.tags | index($revision)) | .name] |
+        if length == 0 then "" elif length == 1 and (.[0] | test("^sha256:[a-f0-9]{64}$"))
+        then .[0] else error("invalid or repeated tag digest") end
+      end'
+}
+
+confirm_missing_package() {
+  local name=$1 code scope
+  scope="repository:lsantosc/forge-$name"
+  # GitHub can hide inaccessible packages behind a 404. Require a registry-level absence signal.
+  code=$(curl -sS --max-time 30 --output /dev/null --write-out '%{http_code}' \
+    "https://ghcr.io/token?service=ghcr.io&scope=$scope:pull") ||
+    fail "Não foi possível verificar o acesso anônimo a forge-$name."
+  [[ "$code" == 403 ]] || fail "Acesso/visibilidade incertos para forge-$name (HTTP $code)."
+
+  curl -fsS --max-time 30 --netrc-file "$work/netrc" \
+    "https://ghcr.io/token?service=ghcr.io&scope=$scope:pull,push" >"$work/token" ||
+    fail "GHCR recusou o acesso autorizado a forge-$name."
+  jq -er '.token | select(type == "string" and test("^[A-Za-z0-9._~+=/-]+$")) |
+    "Authorization: Bearer " + .' "$work/token" >"$work/authorization" ||
+    fail "GHCR não retornou credencial válida para forge-$name."
+  code=$(curl -sS --max-time 30 --header "@$work/authorization" --output "$work/registry" \
+    --write-out '%{http_code}' "https://ghcr.io/v2/lsantosc/forge-$name/tags/list?n=1") ||
+    fail "GHCR não confirmou a ausência de forge-$name."
+  [[ "$code" == 404 ]] && jq -e '.errors | type == "array" and length > 0 and all(.code == "NAME_UNKNOWN")' \
+    "$work/registry" >/dev/null ||
+    fail "GHCR não confirmou a ausência de forge-$name (HTTP $code). Confira o acesso da Actions."
+}
+
 tag_digest() {
   local name=$1
   if package_private "$name"; then
-    # A successful authorized list with no matching tag is the absence signal for an existing package.
-    gh api --paginate --slurp "/users/lsantosc/packages/container/forge-$name/versions?per_page=100" 2>/dev/null |
-      jq -er --arg revision "$revision" '
-        if type != "array" or length == 0 or any(.[]; type != "array") or
-          any(.[][]; (.metadata.container.tags | type) != "array") then error("invalid package versions") else
-          [.[][] | select(.metadata.container.tags | index($revision)) | .name] |
-          if length == 0 then "" elif length == 1 and (.[0] | test("^sha256:[a-f0-9]{64}$"))
-          then .[0] else error("invalid or repeated tag digest") end
-        end'
+    versions_digest "$name"
   else
-    # A public package must never be written, including when it has no tag for this revision.
-    local code
-    code=$(curl -sS --max-time 30 --output /dev/null --write-out '%{http_code}' \
-      "https://ghcr.io/token?service=ghcr.io&scope=repository:lsantosc/forge-$name:pull") ||
-      fail "Não foi possível verificar acesso anônimo a forge-$name."
-    [[ "$code" == 403 ]] || fail "Acesso/visibilidade incertos para forge-$name (HTTP $code)."
+    confirm_missing_package "$name"
     printf '\n'
   fi
 }
@@ -73,7 +98,8 @@ image_id() {
     .[0] | select(.Os == "linux" and .Architecture == "amd64" and
       .Config.Labels["org.opencontainers.image.source"] == $source and
       .Config.Labels["org.opencontainers.image.revision"] == $revision) |
-    .Id | select(test("^sha256:[a-f0-9]{64}$"))'
+    .Id | select(test("^sha256:[a-f0-9]{64}$"))' ||
+    fail "ID, plataforma ou metadados OCI inválidos para $ref."
 }
 
 pull_verified() {
@@ -85,12 +111,12 @@ pull_verified() {
   [[ "$(sed -n 's/^Digest: //p' <<<"$pulled")" == "$digest" ]] ||
     fail "A tag $tag não resolveu para $digest."
   docker pull --platform linux/amd64 "$pinned" >&2 || fail "Pull por digest falhou para $pinned."
-  tag_id=$(image_id "$tag") || fail "Metadados inválidos para $tag."
-  pinned_id=$(image_id "$pinned") || fail "Metadados inválidos para $pinned."
+  tag_id=$(image_id "$tag")
+  pinned_id=$(image_id "$pinned")
   [[ "$tag_id" == "$pinned_id" ]] || fail "Identidade divergente entre $tag e $pinned."
 }
 
-printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "${GITHUB_ACTOR:-lsantosc}" --password-stdin >/dev/null
+printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$actor" --password-stdin >/dev/null
 # Preflight the full set before building or pushing any missing image.
 digests=()
 for name in "${images[@]}"; do
@@ -138,7 +164,10 @@ for i in "${!images[@]}"; do
     [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "GHCR não informou digest válido para $tag."
     # Package metadata is served separately from the registry and can lag a successful push.
     for attempt in {1..10}; do
-      remote=$(tag_digest "$name") || fail "Falha ao verificar $tag após o push."
+      remote=
+      if package_private "$name"; then
+        remote=$(versions_digest "$name") || fail "Falha ao verificar $tag após o push."
+      fi
       [[ "$remote" == "$digest" ]] && break
       [[ -z "$remote" ]] || fail "O digest registrado de $tag diverge do push."
       sleep 3

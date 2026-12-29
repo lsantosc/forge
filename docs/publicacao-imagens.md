@@ -77,7 +77,8 @@ O manifesto completo é emitido depois da confirmação dos três digests.
 
 ### Go-live
 
-Após o primeiro merge, registre a URL da execução de `main`, o manifesto,
+Após o primeiro merge, registre a URL da execução de `main` em uma linha
+`Run: https://github.com/lsantosc/forge/actions/runs/<id>`. Registre o manifesto,
 a visibilidade de cada pacote e a evidência de pull autenticado por digest
 e de recusa do pull anônimo com configuração Docker isolada. Libere o
 consumo para LSAC-25 quando essas evidências estiverem disponíveis.
