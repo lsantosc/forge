@@ -1,0 +1,96 @@
+---
+- name: Prepare private administrative access from the provider console
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Validate public admin key before host modification
+      ansible.builtin.assert:
+        that:
+          - forge_admin_public_key is match('^ssh-ed25519 [A-Za-z0-9+/=]+( [^\r\n]*)?$')
+        fail_msg: Supply one Ed25519 public key, never a private key.
+      no_log: true
+    - name: Validate key material before applying host configuration
+      ansible.builtin.command:
+        argv: [ssh-keygen, -l, -f, /dev/stdin]
+        stdin: '{{ forge_admin_public_key }}'
+      changed_when: false
+      no_log: true
+    - ansible.builtin.import_tasks: tasks/preflight.yml
+    - ansible.builtin.import_tasks: tasks/firewall.yml
+    - name: Create management marker before installation for safe partial retries
+      ansible.builtin.copy:
+        content: "forge-host-v1\n"
+        dest: /etc/forge/host-managed-v1
+        owner: root
+        group: root
+        mode: '0600'
+    - name: Create admin group
+      ansible.builtin.group:
+        name: '{{ forge_admin_user }}'
+    - name: Create dedicated key-only sudo user
+      ansible.builtin.user:
+        name: '{{ forge_admin_user }}'
+        group: '{{ forge_admin_user }}'
+        shell: /bin/bash
+        create_home: true
+        password_lock: true
+      register: forge_admin
+    - name: Prepare private SSH directory
+      ansible.builtin.file:
+        path: '{{ forge_admin.home }}/.ssh'
+        state: directory
+        owner: '{{ forge_admin_user }}'
+        group: '{{ forge_admin_user }}'
+        mode: '0700'
+    - name: Install exactly the authorized public key
+      ansible.builtin.copy:
+        content: "{{ forge_admin_public_key }}\n"
+        dest: '{{ forge_admin.home }}/.ssh/authorized_keys'
+        owner: '{{ forge_admin_user }}'
+        group: '{{ forge_admin_user }}'
+        mode: '0600'
+      no_log: true
+    - name: Permit noninteractive sudo for the dedicated root-equivalent administrator
+      ansible.builtin.copy:
+        content: "{{ forge_admin_user }} ALL=(ALL) NOPASSWD: ALL\n"
+        dest: /etc/sudoers.d/90-forge-admin
+        owner: root
+        group: root
+        mode: '0440'
+        validate: /usr/sbin/visudo -cf %s
+    - name: Create apt keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+    - name: Download official Tailscale repository signing key
+      ansible.builtin.get_url:
+        url: https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg
+        dest: /etc/apt/keyrings/forge-tailscale.gpg
+        mode: '0644'
+    - name: Configure scoped Tailscale package repository
+      ansible.builtin.apt_repository:
+        repo: deb [signed-by=/etc/apt/keyrings/forge-tailscale.gpg] https://pkgs.tailscale.com/stable/ubuntu noble main
+        filename: forge-tailscale
+        state: present
+    - name: Install Tailscale without implicit service start
+      ansible.builtin.apt:
+        name: tailscale
+        state: present
+        policy_rc_d: 101
+    - name: Enable and start Tailscale
+      ansible.builtin.systemd_service:
+        name: tailscaled.service
+        enabled: true
+        state: started
+    - name: Ensure OpenSSH service is running for private login
+      ansible.builtin.systemd_service:
+        name: ssh.service
+        state: started
+    - name: Show next safe step (no authorization URL is captured)
+      ansible.builtin.debug:
+        msg: Enroll via provider console with tailscale up --ssh=false, restrict tailnet ACL, verify host key and test login from the authorized controller before running provision.yml.

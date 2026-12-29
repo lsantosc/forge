@@ -1,0 +1,62 @@
+---
+- name: Install firewall dependencies
+  ansible.builtin.apt:
+    name: [nftables, ca-certificates, curl, sudo, openssh-server]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+    policy_rc_d: 101
+- name: Disable distro nftables loader (Forge owns its separate table)
+  ansible.builtin.systemd_service:
+    name: nftables.service
+    enabled: false
+- name: Own firewall configuration directory
+  ansible.builtin.file:
+    path: /etc/forge
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+- name: Render and validate atomic firewall configuration
+  ansible.builtin.template:
+    src: forge-guard.nft.j2
+    dest: /etc/forge/guard.nft
+    owner: root
+    group: root
+    mode: '0600'
+    validate: /usr/sbin/nft -c -f %s
+  register: forge_rules
+- name: Install persistent firewall service
+  ansible.builtin.copy:
+    src: forge-firewall.service
+    dest: /etc/systemd/system/forge-firewall.service
+    owner: root
+    group: root
+    mode: '0644'
+  register: forge_firewall_unit
+- name: Create service drop-in directories
+  ansible.builtin.file:
+    path: '/etc/systemd/system/{{ item }}.d'
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+  loop: [ssh.socket, ssh.service, docker.socket, docker.service, tailscaled.service]
+- name: Require working firewall before network services start
+  ansible.builtin.copy:
+    src: firewall-required.conf
+    dest: '/etc/systemd/system/{{ item }}.d/10-forge-firewall.conf'
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [ssh.socket, ssh.service, docker.socket, docker.service, tailscaled.service]
+  register: forge_firewall_dependencies
+- name: Start firewall before runtime installation
+  ansible.builtin.systemd_service:
+    name: forge-firewall.service
+    enabled: true
+    state: '{{ "restarted" if forge_rules.changed or forge_firewall_unit.changed else "started" }}'
+    daemon_reload: '{{ forge_firewall_unit.changed or forge_firewall_dependencies.changed }}'
+- name: Confirm firewall table is present
+  ansible.builtin.command: /usr/sbin/nft list table inet forge_guard
+  changed_when: false

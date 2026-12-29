@@ -1,0 +1,16 @@
+[Unit]
+Description=Forge ingress and container forwarding firewall
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target ssh.socket ssh.service docker.socket docker.service tailscaled.service shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/forge/guard.nft
+ExecReload=/usr/sbin/nft -f /etc/forge/guard.nft
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
