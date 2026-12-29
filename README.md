@@ -660,3 +660,7 @@ Aplique `bun run db:migrate`. Use um único App por banco, com Contents somente 
 3. O serviço interno `readGithubMetadata` em apps/api/github.ts usa a mesma configuração do host e retorna apenas ID, URL e visibilidade. Não repasse o ambiente do host a agentes. Para rotacionar o PEM, instale a nova chave, reinicie o serviço e só então retire a antiga no GitHub. Suspensão exige nova solicitação e confirmação após reativação. Exclusão é definitiva.
 
 Execute `bun run test:db` com TEST_DATABASE_URL apontando para PostgreSQL 17 com permissão de criar bancos. A suíte simula o GitHub, gera chaves efêmeras e não exige credenciais reais.
+
+## Provisionamento do host (LSAC-23)
+
+O bootstrap via console, acesso administrativo pela tailnet e provisionamento Ansible estão em [infra/ansible/README.md](infra/ansible/README.md). Use uma VPS descartável para as provas de isolamento e convergência antes de aplicar em produção.
