@@ -1,0 +1,2 @@
+// Retain Ubuntu's security origins; do not add third-party repos.
+Unattended-Upgrade::Automatic-Reboot "false";

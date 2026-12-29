@@ -1,0 +1,7 @@
+all:
+  hosts:
+    localhost:
+      ansible_connection: local
+      forge_provider_firewall_confirmed: false
+      forge_admin_user: forgeops
+      forge_admin_public_key: 'REPLACE_WITH_PUBLIC_KEY'

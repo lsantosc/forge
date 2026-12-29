@@ -1,0 +1,25 @@
+# Managed by Forge. Replace only our table atomically; never flush Docker/Tailscale tables.
+add table inet forge_guard
+flush table inet forge_guard
+table inet forge_guard {
+    chain input {
+        type filter hook input priority -150; policy drop;
+        iifname "lo" accept
+        ct state invalid drop
+        ct state established,related accept
+        ip protocol icmp accept
+        meta l4proto ipv6-icmp accept
+        iifname "tailscale0" tcp dport 22 accept
+        tcp dport { 80, 443 } accept
+    }
+    chain forward {
+        type filter hook forward priority -150; policy drop;
+        ct state invalid drop
+        ct state established,related accept
+        # Only locally created Docker networks may initiate outbound connections.
+        iifname "docker0" accept
+        iifname "br-*" accept
+        # Forward hook sees DNAT already applied: match ORIGINAL external port.
+        meta l4proto tcp ct status dnat ct original proto-dst { 80, 443 } accept
+    }
+}

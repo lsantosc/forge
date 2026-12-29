@@ -1,0 +1,41 @@
+---
+- name: Require the supported OS and architecture
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '24.04'
+      - ansible_facts.architecture in ['x86_64', 'aarch64']
+      - forge_provider_firewall_confirmed | default(false) | bool
+      - forge_admin_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - forge_admin_user != 'root'
+    fail_msg: Ubuntu 24.04 and confirmed provider firewall (no public SSH) required.
+- name: Find management marker
+  ansible.builtin.stat:
+    path: /etc/forge/host-managed-v1
+  register: forge_marker
+- name: Read installed package state without modifying host
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, '-f=${db:Status-Abbrev} ${Package}\n']
+  register: forge_packages
+  changed_when: false
+- name: Reject an unmanaged host with pre-existing container or firewall packages
+  ansible.builtin.assert:
+    that:
+      - forge_marker.stat.exists or not (forge_packages.stdout is search('(?m)^ii\s+(docker.io|docker-ce|docker-ce-cli|containerd|containerd.io|podman|firewalld)(:[^\s]+)?$'))
+      - not forge_marker.stat.exists or (forge_marker.stat.isreg and forge_marker.stat.uid == 0 and forge_marker.stat.mode == '0600')
+    fail_msg: Unmanaged runtime or invalid management marker; use a clean VPS.
+- name: Check whether another firewall manager is active
+  ansible.builtin.command:
+    argv: [systemctl, is-active, '{{ item }}']
+  loop: [ufw.service, firewalld.service, nftables.service]
+  register: forge_other_firewalls
+  changed_when: false
+  failed_when: forge_other_firewalls.rc not in [0, 3, 4]
+- name: Reject competing firewall managers
+  ansible.builtin.assert:
+    that:
+      - item.stdout != 'active'
+    fail_msg: Disable competing firewall managers through the provider console before proceeding.
+  loop: '{{ forge_other_firewalls.results }}'
+  loop_control:
+    label: '{{ item.item }}'

@@ -1,0 +1,5 @@
+inventory/*.private.yml
+*.retry
+*.log
+__pycache__/
+.venv/
