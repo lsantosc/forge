@@ -1,0 +1,135 @@
+---
+- ansible.builtin.import_tasks: firewall.yml
+- name: Install runtime dependencies
+  ansible.builtin.apt:
+    name: [ca-certificates, curl, unattended-upgrades]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+- name: Prepare Docker repository keyring
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: '0755'
+- name: Download official Docker repository signing key
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/forge-docker.asc
+    mode: '0644'
+- name: Configure Docker's Noble repository
+  ansible.builtin.apt_repository:
+    repo: 'deb [arch={{ "amd64" if ansible_facts.architecture == "x86_64" else "arm64" }} signed-by=/etc/apt/keyrings/forge-docker.asc] https://download.docker.com/linux/ubuntu noble stable'
+    filename: forge-docker
+    state: present
+- name: Prepare Docker configuration before package startup
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+- name: Install daemon log policy without TCP hosts
+  ansible.builtin.copy:
+    src: daemon.json
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: '0644'
+  register: forge_docker_config
+- name: Ensure Docker Engine packages are installed without automatic startup
+  ansible.builtin.apt:
+    name: [docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin]
+    state: present
+    policy_rc_d: 101
+- name: Validate daemon config
+  ansible.builtin.command: dockerd --validate --config-file /etc/docker/daemon.json
+  changed_when: false
+- name: Start Docker after firewall and config validation
+  ansible.builtin.systemd_service:
+    name: docker.service
+    enabled: true
+    state: '{{ "restarted" if forge_docker_config.changed else "started" }}'
+- name: Check private Docker socket
+  ansible.builtin.stat:
+    path: /run/docker.sock
+  register: forge_socket
+- name: Verify Docker socket permissions
+  ansible.builtin.assert:
+    that:
+      - forge_socket.stat.issock
+      - forge_socket.stat.uid == 0
+      - forge_socket.stat.mode in ['0660', '0600']
+- name: Prepare service data parent
+  ansible.builtin.file:
+    path: /srv/forge
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+- name: Check existing persistence directories
+  ansible.builtin.stat:
+    path: '/srv/forge/{{ item }}'
+    follow: false
+  loop: [postgresql, redis]
+  register: forge_data_dirs
+- name: Refuse non-directory persistence paths
+  ansible.builtin.assert:
+    that:
+      - not item.stat.exists or (item.stat.isdir and not item.stat.islnk)
+  loop: '{{ forge_data_dirs.results }}'
+  loop_control:
+    label: '{{ item.item }}'
+- name: Create persistence paths only when absent
+  ansible.builtin.file:
+    path: '/srv/forge/{{ item.item }}'
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  when: not item.stat.exists
+  loop: '{{ forge_data_dirs.results }}'
+  loop_control:
+    label: '{{ item.item }}'
+- name: Configure automatic security updates (no automatic reboot)
+  ansible.builtin.copy:
+    src: '{{ item }}'
+    dest: '/etc/apt/apt.conf.d/{{ item }}'
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [20auto-upgrades, 99-forge-upgrades]
+- name: Enable automatic-update timers
+  ansible.builtin.systemd_service:
+    name: '{{ item }}'
+    enabled: true
+    state: started
+  loop: [apt-daily.timer, apt-daily-upgrade.timer]
+- name: Install host capacity and health reporter
+  ansible.builtin.copy:
+    src: forge-host-report
+    dest: /usr/local/sbin/forge-host-report
+    owner: root
+    group: root
+    mode: '0755'
+- name: Install monitoring service and timer
+  ansible.builtin.copy:
+    src: '{{ item }}'
+    dest: '/etc/systemd/system/{{ item }}'
+    owner: root
+    group: root
+    mode: '0644'
+  loop: [forge-host-health.service, forge-host-health.timer]
+  register: forge_health_units
+- name: Enable local monitoring timer
+  ansible.builtin.systemd_service:
+    name: forge-host-health.timer
+    enabled: true
+    state: started
+    daemon_reload: '{{ forge_health_units.changed }}'
+- name: Collect actual capacity and nonblocking warnings
+  ansible.builtin.command: /usr/local/sbin/forge-host-report capacity
+  changed_when: false
+  register: forge_capacity
+- name: Show measured capacity
+  ansible.builtin.debug:
+    msg: '{{ forge_capacity.stdout | from_json }}'

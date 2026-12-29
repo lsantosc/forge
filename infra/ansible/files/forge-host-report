@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Local, secret-free capacity and health reports for the dedicated Forge host."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+GB = 1_000_000_000
+EXPECTED = {"vcpu": 8, "ram_bytes": 32 * GB, "disk_bytes": 400 * GB}
+
+
+def meminfo():
+    return {k: int(v.split()[0]) * 1024 for k, v in
+            (line.split(":", 1) for line in Path('/proc/meminfo').read_text().splitlines())
+            if v.strip().endswith(' kB')}
+
+
+def command(*args):
+    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=15).stdout.strip()
+
+
+def root_disks():
+    source = command('findmnt', '-n', '-o', 'SOURCE', '/')
+    devices = json.loads(command('lsblk', '-s', '-b', '-J', '-o', 'NAME,SIZE,TYPE', source))['blockdevices']
+    disks = {}
+
+    def walk(nodes):
+        for node in nodes:
+            if node['type'] == 'disk':
+                disks[node['name']] = int(node['size'])
+            walk(node.get('children', []))
+
+    walk(devices)
+    if not disks:
+        raise RuntimeError('Root disk capacity unavailable')
+    return disks
+
+
+def capacity_report(vcpu, ram, disk, free):
+    actual = {'vcpu': vcpu, 'ram_bytes': ram, 'disk_bytes': disk}
+    return {'observed': actual, 'expected': EXPECTED,
+            'observed_gb_decimal': {'ram': ram / GB, 'disk': disk / GB},
+            'filesystem_free_bytes': free, 'filesystem_free_gb_decimal': free / GB,
+            'warnings': {key: EXPECTED[key] - value for key, value in actual.items() if value < EXPECTED[key]}}
+
+
+def health_report(disk_usage, total_memory, available_memory, services, reboot_required):
+    used = 100 * disk_usage.used / disk_usage.total
+    available = 100 * available_memory / total_memory
+    alerts = [name for name, ok in services.items() if not ok]
+    if used >= 85:
+        alerts.append('disk')
+    if available < 10:
+        alerts.append('memory')
+    return {'disk_used_percent': used, 'memory_available_percent': available,
+            'services': services, 'reboot_required': reboot_required, 'alerts': alerts}
+
+
+def healthy(*args):
+    try:
+        command(*args)
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def tailnet_connected():
+    try:
+        status = json.loads(command('tailscale', 'status', '--json'))
+        return status.get('BackendState') == 'Running' and bool(status.get('TailscaleIPs'))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return False
+
+
+def main():
+    mode = sys.argv[1] if len(sys.argv) == 2 else None
+    memory = meminfo()
+    usage = shutil.disk_usage('/srv/forge' if Path('/srv/forge').exists() else '/')
+    if mode == 'capacity':
+        disks = root_disks()
+        report = capacity_report(os.cpu_count(), memory['MemTotal'], sum(disks.values()), usage.free)
+        report['root_disks_bytes'] = disks
+    elif mode == 'health':
+        report = health_report(usage, memory['MemTotal'], memory['MemAvailable'], {
+            'ssh': healthy('systemctl', 'is-active', 'ssh.service') or healthy('systemctl', 'is-active', 'ssh.socket'),
+            'tailscale': tailnet_connected(),
+            'docker': healthy('docker', 'info', '--format', '{{.ServerVersion}}'),
+            'firewall': healthy('nft', 'list', 'table', 'inet', 'forge_guard'),
+        }, Path('/var/run/reboot-required').exists())
+    else:
+        return 2
+    print(json.dumps(report, sort_keys=True))
+    if report.get('alerts'):
+        print('ALERT ' + ','.join(report['alerts']), file=sys.stderr)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError):
+        print('Forge host report unavailable', file=sys.stderr)
+        sys.exit(1)

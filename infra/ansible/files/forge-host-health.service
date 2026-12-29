@@ -1,0 +1,9 @@
+[Unit]
+Description=Forge host health snapshot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/forge-host-report health
+User=root
+StandardOutput=journal
+StandardError=journal

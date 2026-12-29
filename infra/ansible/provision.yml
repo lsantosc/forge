@@ -1,0 +1,126 @@
+---
+- name: Converge the Forge host through OpenSSH on the tailnet
+  hosts: all
+  serial: 1
+  become: true
+  gather_facts: false
+  vars:
+    forge_ssh_command:
+      - ssh
+      - -o
+      - BatchMode=yes
+      - -o
+      - StrictHostKeyChecking=yes
+      - -o
+      - ControlMaster=no
+      - -o
+      - ControlPath=none
+      - -o
+      - ConnectTimeout=10
+      - -i
+      - '{{ hostvars[inventory_hostname].ansible_ssh_private_key_file | expanduser }}'
+      - '-o'
+      - IdentitiesOnly=yes
+      - '{{ hostvars[inventory_hostname].forge_admin_user }}@{{ hostvars[inventory_hostname].ansible_host }}'
+      - sudo
+      - -n
+      - id
+      - -u
+  pre_tasks:
+    - name: Require an explicit authorized private controller
+      ansible.builtin.assert:
+        that:
+          - forge_tailnet_acl_confirmed | default(false) | bool
+          - forge_provider_firewall_confirmed | default(false) | bool
+          - hostvars[inventory_hostname].ansible_host is defined
+          - hostvars[inventory_hostname].ansible_user == forge_admin_user
+          - forge_admin_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+          - forge_admin_user != 'root'
+          - hostvars[inventory_hostname].ansible_ssh_private_key_file is defined
+          - forge_tailnet_node_id is defined
+        fail_msg: Confirm provider firewall, restricted tailnet ACL and verified SSH host key.
+      delegate_to: localhost
+      become: false
+    - name: Validate inventory destination is Tailscale IPv4
+      ansible.builtin.command:
+        argv: [python3, -c, 'import ipaddress,sys; sys.exit(0 if ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network("100.64.0.0/10") else 1)', '{{ hostvars[inventory_hostname].ansible_host }}']
+      delegate_to: localhost
+      become: false
+      changed_when: false
+    - name: Prove fresh key-only SSH and sudo connection before editing SSH
+      ansible.builtin.command:
+        argv: '{{ forge_ssh_command }}'
+      delegate_to: localhost
+      become: false
+      register: forge_first_ssh
+      changed_when: false
+      failed_when: forge_first_ssh.rc != 0 or forge_first_ssh.stdout | trim != '0'
+    - name: Collect facts after the independent connection succeeded
+      ansible.builtin.setup:
+    - ansible.builtin.import_tasks: tasks/preflight.yml
+    - name: Require the console bootstrap marker
+      ansible.builtin.assert:
+        that: forge_marker.stat.exists
+        fail_msg: Bootstrap first through the console.
+    - name: Verify identity and connected Tailscale address
+      ansible.builtin.command: tailscale status --json
+      register: forge_tailnet
+      changed_when: false
+      no_log: true
+    - name: Confirm expected private node
+      ansible.builtin.assert:
+        that:
+          - (forge_tailnet.stdout | from_json).BackendState == 'Running'
+          - (forge_tailnet.stdout | from_json).Self.ID == forge_tailnet_node_id
+          - ansible_host in (forge_tailnet.stdout | from_json).TailscaleIPs
+        fail_msg: Tailscale node or address mismatch; recover through console.
+      no_log: true
+    - name: Inspect Tailscale SSH setting without exposing preferences
+      ansible.builtin.command: tailscale debug prefs
+      register: forge_tailnet_prefs
+      changed_when: false
+      no_log: true
+    - name: Disable Tailscale SSH in favor of OpenSSH
+      ansible.builtin.command: tailscale set --ssh=false
+      when: (forge_tailnet_prefs.stdout | from_json).RunSSH | bool
+      no_log: true
+  tasks:
+    - name: Configure and validate key-only SSH restrictions
+      ansible.builtin.template:
+        src: 00-forge.conf.j2
+        dest: /etc/ssh/sshd_config.d/00-forge.conf
+        owner: root
+        group: root
+        mode: '0644'
+        validate: /usr/sbin/sshd -t -f %s
+      register: forge_ssh_config
+    - name: Validate the complete OpenSSH config before reload
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+    - name: Read effective OpenSSH policy
+      ansible.builtin.command: /usr/sbin/sshd -T
+      register: forge_sshd
+      changed_when: false
+    - name: Confirm key-only policy is effective
+      ansible.builtin.assert:
+        that:
+          - '"permitrootlogin no" in forge_sshd.stdout_lines'
+          - '"passwordauthentication no" in forge_sshd.stdout_lines'
+          - '"kbdinteractiveauthentication no" in forge_sshd.stdout_lines'
+          - '"authenticationmethods publickey" in forge_sshd.stdout_lines'
+          - '"pubkeyauthentication yes" in forge_sshd.stdout_lines'
+          - '"allowusers " ~ forge_admin_user in forge_sshd.stdout_lines'
+    - name: Reload OpenSSH only on configuration change
+      ansible.builtin.systemd_service:
+        name: ssh.service
+        state: reloaded
+      when: forge_ssh_config.changed
+    - name: Prove independent login again after restrictions
+      ansible.builtin.command:
+        argv: '{{ forge_ssh_command }}'
+      delegate_to: localhost
+      become: false
+      register: forge_final_ssh
+      changed_when: false
+      failed_when: forge_final_ssh.rc != 0 or forge_final_ssh.stdout | trim != '0'
+    - ansible.builtin.import_tasks: tasks/runtime.yml

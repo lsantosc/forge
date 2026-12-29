@@ -1,0 +1,10 @@
+all:
+  hosts:
+    forge:
+      ansible_host: 100.64.0.10
+      ansible_user: forgeops
+      ansible_ssh_private_key_file: ~/.ssh/forge_test
+      forge_admin_user: forgeops
+      forge_tailnet_node_id: REPLACE_WITH_CONSOLE_NODE_ID
+      forge_tailnet_acl_confirmed: false
+      forge_provider_firewall_confirmed: false

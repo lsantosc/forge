@@ -1,0 +1,8 @@
+# Managed by Forge. Early drop-in wins over the Ubuntu cloud-init drop-in.
+PermitRootLogin no
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+AllowUsers {{ forge_admin_user }}
