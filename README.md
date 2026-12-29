@@ -51,6 +51,10 @@ Builds com saída em dist usam cache local em .nx. O build Next e os testes
 sempre executam quando selecionados. Use `--skipNxCache` para recompilar.
 No PR, liste os commits por finalidade e registre os comandos e resultados sem credenciais.
 
+Consulte o [runbook de imagens](docs/publicacao-imagens.md) para construir,
+testar e baixar as três imagens privadas por digest. A publicação roda no
+[workflow CI](.github/workflows/ci.yml) em pushes de `main`.
+
 ## CLI Forge (LSAC-22)
 
 Compile com `bun run build` e use `bun apps/cli/dist/forge.js` ou o binário
