@@ -1,14 +1,9 @@
+import { resolve } from "node:path";
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
-  async rewrites() {
-    return [
-      {
-        source: "/api/:path*",
-        destination: `${process.env.FORGE_API_URL ?? "http://127.0.0.1:3000"}/api/:path*`,
-      },
-    ];
-  },
+  output: "standalone",
+  outputFileTracingRoot: resolve(import.meta.dirname, "../.."),
 };
 
 export default config;

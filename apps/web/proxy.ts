@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { apiUrl } from "./lib/api-url";
 
 export async function proxy(request: NextRequest) {
   const cookie = request.headers.get("cookie");
@@ -6,7 +7,7 @@ export async function proxy(request: NextRequest) {
   if (cookie) {
     try {
       const response = await fetch(
-        `${process.env.FORGE_API_URL ?? "http://127.0.0.1:3000"}/api/auth/get-session`,
+        apiUrl("/api/auth/get-session"),
         { headers: { cookie }, cache: "no-store" },
       );
       authenticated = response.ok && (await response.json()) !== null;

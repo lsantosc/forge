@@ -20,7 +20,7 @@ flowchart LR
 
 ## Construção
 
-Execute `docker build -f apps/runner/Dockerfile -t forge-runner .` na raiz.
+Execute `docker build --platform linux/amd64 -f apps/runner/Dockerfile -t forge-runner .` na raiz.
 O build usa o GitHub público, o registro de dependências e o repositório do
 sistema operacional. O instalador lê apenas blobs regulares do catálogo fixado.
 O hash cobre o inventário ordenado, inclusive LICENSE. O Git temporário não
@@ -48,3 +48,6 @@ e mantenha a última imagem íntegra disponível para rollback.
 3. Revise o diff dos dois arquivos, execute o build e o teste da imagem.
    Distribua a nova imagem pelo digest. Preserve o digest anterior para
    tentativas com snapshot antigo.
+
+O [runbook de publicação](publicacao-imagens.md) cobre a validação conjunta
+das imagens e o consumo da versão privada do runner por digest.
