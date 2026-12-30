@@ -1,0 +1,54 @@
+name: Image pipeline
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        description: Publish verified images on a trusted main push
+        type: boolean
+        default: false
+
+jobs:
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: ${{ inputs.publish && '0' || '1' }}
+          persist-credentials: false
+      - name: Build images
+        if: '!inputs.publish'
+        run: bash scripts/build-images.sh "$GITHUB_SHA"
+      - name: Reuse existing tags and build missing images
+        if: inputs.publish && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'lsantosc/forge'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/image-registry.sh prepare "$GITHUB_SHA"
+      - name: Smoke test final images
+        run: bash scripts/test-images.sh "$GITHUB_SHA"
+      - uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.70.0
+          cache: false
+      - name: Scan final images
+        run: bash scripts/scan-images.sh "$GITHUB_SHA" image-scan
+      - name: Save vulnerability reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: image-scan-${{ github.sha }}
+          path: image-scan/
+      - name: Publish tested images
+        if: inputs.publish && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'lsantosc/forge'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/image-registry.sh publish "$GITHUB_SHA"
+      - name: Save release manifest
+        if: inputs.publish && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'lsantosc/forge'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: forge-images-${{ github.sha }}.json
+          path: forge-images-${{ github.sha }}.json
+          if-no-files-found: error
