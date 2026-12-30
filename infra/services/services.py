@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 IMAGES = json.loads(Path(__file__).with_name("images.json").read_text())
@@ -26,10 +27,11 @@ def validate(images):
             raise ValueError(key)
 
 
-def run(*args, stdin=None, env=None, combined=False):
+def run(*args, stdin=None, env=None, combined=False, timeout=None):
     result = subprocess.run(
         args,
         input=stdin,
+        timeout=timeout,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT if combined else subprocess.PIPE,
@@ -37,10 +39,10 @@ def run(*args, stdin=None, env=None, combined=False):
     )
     if result.returncode:
         raise RuntimeError(f"{args[0]} failed ({result.returncode})")
-    return result.stdout.strip()
+    return result.stdout.removesuffix("\n")
 
 
-def temporal_cli(net, private, *args, auth=True):
+def temporal_cli(net, private, *args, auth=True, timeout=30):
     flags = ["--tls-cert-path", "/client/cert.pem", "--tls-key-path", "/client/key.pem"] if auth else []
     return run(
         "docker",
@@ -65,7 +67,49 @@ def temporal_cli(net, private, *args, auth=True):
         "--output",
         "json",
         *args,
+        timeout=timeout,
     )
+
+
+def await_namespace(cli):
+    def ids():
+        return [
+            entry["namespaceInfo"]["id"]
+            for entry in cli("operator", "namespace", "list")
+            if entry["namespaceInfo"]["name"] == "forge"
+        ]
+
+    existing = ids()
+    if not existing:
+        cli("operator", "namespace", "create", "--retention", "72h")
+        until = time.monotonic() + 120
+        while not existing:
+            if time.monotonic() >= until:
+                raise TimeoutError("namespace")
+            time.sleep(1)
+            existing = ids()
+    (identity,) = existing
+    return identity
+
+
+def indexed_run(net, private, workflow_id):
+    until = time.monotonic() + 120
+    while time.monotonic() < until:
+        rows = json.loads(
+            temporal_cli(
+                net,
+                private,
+                "workflow",
+                "list",
+                "--query",
+                f"WorkflowId='{workflow_id}'",
+                timeout=until - time.monotonic(),
+            )
+        )
+        if len(rows) == 1 and time.monotonic() < until:
+            return rows[0]["execution"]["runId"]
+        time.sleep(1)
+    raise TimeoutError("visibility")
 
 
 def healthy(output):
@@ -276,12 +320,21 @@ def verify(pg):
     for db, version in VERSIONS.items():
         if sql(pg, "SELECT curr_version FROM schema_version", db) != version:
             raise ValueError(db)
-        query = (
-            "SELECT _version FROM executions_visibility LIMIT 0"
-            if db.endswith("visibility")
-            else "SELECT * FROM namespaces,history_node,executions,tasks_v2,task_queues_v2 LIMIT 0"
+        # PostgreSQL 17 catalog after applying both pinned 1.29.1 migration sets.
+        columns = sql(
+            pg,
+            """SELECT md5(string_agg(
+            concat_ws(':',table_name,column_name,data_type,is_nullable),
+            ',' ORDER BY table_name COLLATE "C",column_name COLLATE "C"))
+            FROM information_schema.columns WHERE table_schema='public'""",
+            db,
         )
-        sql(pg, query, db)
+        expected = {
+            "temporal": "19b7c9839d16749d2808d4b69dbb3e78",
+            "temporal_visibility": "559fbbacdbdbf18e4187fd7bca2c0215",
+        }
+        if columns != expected[db]:
+            raise ValueError("unexpected columns in " + db)
 
 
 if __name__ == "__main__":

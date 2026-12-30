@@ -9,6 +9,7 @@ rows=[]
 for phase in ["before","recreated","reboot"]:
     row=json.loads((folder/(phase+".json")).read_text())
     assert row["phase"]==phase and len(set(row["containers"]))==3
+    assert row["proxy_routes"]==0
     rows.append(row)
 a,b,c=rows
 assert set(a["containers"]).isdisjoint(b["containers"])
@@ -36,5 +37,11 @@ grep -Fxq 'ok C14 passed' "$FORGE_STAGING_EVIDENCE/audit.txt"
 echo 'ok C14 passed'
 test -s infra/services/README.md
 test "$(gh pr view --json headRefOid --jq .headRefOid)" = "$(git rev-parse HEAD)"
-gh pr view --json body --jq .body | grep -Fq "$(cat "$FORGE_STAGING_EVIDENCE/reboot.json")"
+body=$(gh pr view --json body --jq .body)
+for phase in before recreated reboot; do
+  printf '%s\n' "$body" | grep -Fq "$(cat "$FORGE_STAGING_EVIDENCE/$phase.json")"
+done
+base=$(gh pr view --json baseRefOid --jq .baseRefOid)
+git diff --name-only "$base"...HEAD | grep -Fxq infra/services/README.md
+git log --format=%s "$base"..HEAD | grep -q '^feat(infra):'
 echo 'ok C15 passed'

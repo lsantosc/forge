@@ -120,7 +120,14 @@ exportar. Fora da VPS e da tailnet, com HTTPS ativo como controle positivo,
 defina FORGE_PUBLIC_IPS com todos os IPv4 e IPv6 públicos autorizados separados
 por vírgula e FORGE_STAGING_EVIDENCE com a pasta de cópias sanitizadas. Na raiz
 execute `bash infra/services/evidence.sh`. A etapa final consulta o PR associado
-ao HEAD com gh e exige o JSON de reboot no corpo. Anexe os três resultados,
+ao HEAD com gh e exige os três JSONs no corpo. Anexe os três resultados,
 versões, comandos e resultados da inspeção. Encerre o workflow de teste pelo
 UUID com temporal workflow terminate usando o cliente mTLS e descarte o ambiente
 de teste conforme a política da equipe.
+
+A conferência do catálogo SQL usa o conjunto de tabelas, colunas, tipos e
+nulabilidade de public em cada banco Temporal. Ao mudar a release, derive os
+dois valores de referência de uma instalação vazia com o SQL de verify.
+Compare a diferença com os manifestos da nova release antes de atualizar o
+teste. Objetos adicionais em public também impedem o boot. A conferência não
+substitui o teste de restauração nem verifica o conteúdo de cada registro.

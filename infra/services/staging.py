@@ -3,32 +3,30 @@
 import hashlib
 import json
 import os
+import re
 import sys
-import time
 import uuid
 from pathlib import Path
 
-from services import IMAGES, ROOT, healthy, preflight, run, sql, temporal_cli, verify
+from services import (
+    IMAGES,
+    ROOT,
+    await_namespace,
+    healthy,
+    indexed_run,
+    preflight,
+    run,
+    sql,
+    temporal_cli,
+    verify,
+)
 
 pg, redis, temporal = ["forge-control-plane-" + s for s in ("postgres", "redis", "temporal")]
 private = ROOT / "secrets"
 
 
 def cli(*args):
-    return json.loads(temporal_cli("kamal", private, *args))
-
-
-def namespace():
-    ids = [
-        row["namespaceInfo"]["id"]
-        for row in cli("operator", "namespace", "list")
-        if row["namespaceInfo"]["name"] == "forge"
-    ]
-    if not ids:
-        cli("operator", "namespace", "create", "--retention", "72h")
-        return namespace_id()
-    (identity,) = ids
-    return identity
+    return json.loads(temporal_cli("kamal", private, *args) or "null")
 
 
 def namespace_id():
@@ -46,16 +44,18 @@ def collect(phase, probe):
         files.extend(Path(name) for name in run("git", "ls-files").splitlines())
         for file in files:
             content = file.read_bytes()
-            if (
-                any(value.encode() in content for value in passwords.values())
-                or b"-----BEGIN " + b"PRIVATE KEY-----" in content
+            if any(value.encode() in content for value in passwords.values()) or any(
+                (private / kind / "key.pem").read_bytes().strip() in content for kind in ("client", "server")
             ):
                 raise SystemExit("secret detected")
         print("ok C14 passed")
         return
     if phase == "namespace":
-        print(namespace())
+        print(await_namespace(cli))
         return
+    routes = run("docker", "exec", "kamal-proxy", "kamal-proxy", "list")
+    if not routes or re.search(r"postgres|redis|temporal|:(5432|6379|7233)\b", routes, re.I):
+        raise SystemExit("check proxy routes")
     containers = []
     for name in (pg, redis, temporal):
         info = json.loads(run("docker", "inspect", name))[0]
@@ -91,7 +91,7 @@ def collect(phase, probe):
         )
         if cache("SET", probe, probe, "NX") != "OK":
             raise SystemExit("key exists")
-        cli(
+        started = cli(
             "workflow",
             "start",
             "--workflow-id",
@@ -101,15 +101,9 @@ def collect(phase, probe):
             "--type",
             "Probe",
         )
-    until = time.monotonic() + 120
-    while True:
-        rows = cli("workflow", "list", "--query", f"WorkflowId='{probe}'")
-        if len(rows) == 1:
-            break
-        if time.monotonic() >= until:
-            raise SystemExit("visibility timeout")
-        time.sleep(2)
-    rid = rows[0]["execution"]["runId"]
+    rid = indexed_run("kamal", private, probe)
+    if phase == "before" and started["runId"] != rid:
+        raise SystemExit("unexpected run ID")
     event = cli("workflow", "show", "--workflow-id", probe, "--run-id", rid)["events"][0]
     if "WORKFLOW_EXECUTION_STARTED" not in str(event):
         raise SystemExit("missing initial event")
@@ -117,10 +111,11 @@ def collect(phase, probe):
         json.dumps(
             dict(
                 phase=phase,
+                proxy_routes=0,
                 boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                 containers=containers,
                 postgres=sql(pg, "SELECT id FROM forge.lsac26_probe", "forge"),
-                redis=cache("GET", probe),
+                redis=json.loads(cache("--json", "GET", probe)),
                 namespace=namespace_id(),
                 run=rid,
                 event=hashlib.sha256(json.dumps(event, sort_keys=True).encode()).hexdigest(),
@@ -132,5 +127,5 @@ def collect(phase, probe):
 if __name__ == "__main__":
     phase = sys.argv[1]
     if phase not in ("before", "recreated", "reboot", "namespace", "audit"):
-        raise SystemExit("namespace | before | recreated | reboot")
+        raise SystemExit("namespace | before | recreated | reboot | audit")
     collect(phase, None if phase in ("namespace", "audit") else str(uuid.UUID(sys.argv[2])))

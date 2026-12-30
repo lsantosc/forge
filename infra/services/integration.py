@@ -9,13 +9,16 @@ from pathlib import Path
 
 from services import (
     DATABASES,
+    await_namespace,
     bootstrap,
     grants,
     healthy,
+    indexed_run,
     migrate,
     preflight,
     prepare,
     run,
+    sql,
     temporal_cli,
     verify,
 )
@@ -132,7 +135,7 @@ def start(name):
     run(*args, config["image"], *config.get("cmd", "").split())
 
 
-def client(role, db, query, wrong=False):
+def client(role, db, query):
     return run(
         "docker",
         "exec",
@@ -151,7 +154,7 @@ def client(role, db, query, wrong=False):
         "VERBOSITY=verbose",
         "-c",
         query,
-        env=dict(os.environ, PGPASSWORD="invalid" if wrong else passwords[role]),
+        env=dict(os.environ, PGPASSWORD=passwords[role]),
     )
 
 
@@ -175,11 +178,6 @@ def cli(*args, auth=True):
     return temporal_cli(net, private, *args, auth=auth)
 
 
-def namespace():
-    listing = json.loads(cli("operator", "namespace", "list"))
-    return [entry["namespaceInfo"]["id"] for entry in listing if entry["namespaceInfo"]["name"] == "forge"]
-
-
 def history():
     return json.loads(cli("workflow", "show", "--workflow-id", net, "--run-id", rid))["events"][0]
 
@@ -189,6 +187,13 @@ def exercise():
     for key in ["postgres", "redis"] + [db + "_" + role for db in DATABASES for role in ("app", "migrator")]:
         (private / key).write_text(secrets.token_hex(32))
     passwords.update(preflight(root))
+    for bad in ("redis/unknown", "postgresql/PG_VERSION"):
+        path = root / bad
+        path.write_text("16")
+        previous = path.stat()
+        rejected(lambda: preflight(root))
+        assert path.read_text() == "16" and path.stat().st_uid == previous.st_uid
+        path.unlink()
     prepare(root, passwords)
     for bad in ("postgres", "server/cert.pem", "client/key.pem"):
         path = private / bad
@@ -239,6 +244,22 @@ def exercise():
     for db in ("temporal", "temporal_visibility"):
         migrate(pg, net, db, passwords)
     verify(pg)
+    for db, table in (("temporal", "shards"), ("temporal_visibility", "executions_visibility")):
+        sql(pg, f"ALTER TABLE {table} RENAME TO missing", db)
+        rejected(lambda: verify(pg))
+        sql(pg, f"ALTER TABLE missing RENAME TO {table}", db)
+        sql(
+            pg,
+            "ALTER TABLE schema_version RENAME COLUMN curr_version TO hidden; ALTER TABLE schema_version ADD COLUMN curr_version text DEFAULT '99.0'",
+            db,
+        )
+        rejected(lambda: verify(pg))
+        sql(
+            pg,
+            "ALTER TABLE schema_version DROP COLUMN curr_version; ALTER TABLE schema_version RENAME COLUMN hidden TO curr_version",
+            db,
+        )
+    verify(pg)
     print("ok C5 passed")
     for db in DATABASES:
         role = db + "_app"
@@ -259,22 +280,63 @@ def exercise():
         return healthy(cli("operator", "cluster", "health"))
 
     wait(health)
-    for _ in range(2):
-        if not namespace():
-            cli("operator", "namespace", "create", "--retention", "72h")
-            wait(namespace)
-        ids = namespace()
-        assert len(ids) == 1
-        if _ == 0:
-            original = ids
-        assert original == ids
+
+    def parsed(*args):
+        return json.loads(cli(*args) or "null")
+
+    original = await_namespace(parsed)
+    assert original and await_namespace(parsed) == original
     print("ok C7 passed")
-    rejected(lambda: client("forge_app", "forge", "SELECT 1", True))
+    sql(pg, "ALTER SYSTEM SET log_error_verbosity='verbose'; SELECT pg_reload_conf()")
+    invalid = secrets.token_hex(32)
+    result = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-e",
+            "PGPASSWORD",
+            pg,
+            "psql",
+            "-h",
+            "postgres",
+            "-U",
+            "forge_app",
+            "-d",
+            "forge",
+            "-c",
+            "SELECT 1",
+        ],
+        env=dict(os.environ, PGPASSWORD=invalid),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode and "password authentication failed" in result.stderr
+    assert invalid not in result.stderr + result.stdout
+    assert "28P01" in run("docker", "logs", pg, combined=True)
+    handshake = subprocess.run(
+        [
+            "docker",
+            "exec",
+            pg,
+            "openssl",
+            "s_client",
+            "-connect",
+            "temporal:7233",
+            "-servername",
+            "temporal",
+            "-alpn",
+            "h2",
+            "-quiet",
+        ],
+        capture_output=True,
+        timeout=10,
+    )
+    assert handshake.returncode and b"certificate required" in handshake.stderr, handshake.stderr[-180:]
     assert "NOAUTH" in run("docker", "exec", redis, "redis-cli", "PING")
     rejected(lambda: cli("operator", "cluster", "health", auth=False))
     print("ok C9 passed")
-    assert json.loads(cli("operator", "namespace", "describe"))["namespaceInfo"]["id"] == original[0]
-    assert cache("SET", net, net) == "OK"
+    assert json.loads(cli("operator", "namespace", "describe"))["namespaceInfo"]["id"] == original
+    assert cache("SET", net, net + "  ") == "OK"
     wait(lambda: "forge" in cli("operator", "namespace", "describe"))
     global rid
     rid = json.loads(
@@ -292,11 +354,7 @@ def exercise():
     first = history()
     assert "WORKFLOW_EXECUTION_STARTED" in str(first)
 
-    def indexed():
-        rows = json.loads(cli("workflow", "list", "--query", f"WorkflowId='{net}'"))
-        return [row["execution"]["runId"] for row in rows] == [rid]
-
-    wait(indexed)
+    assert indexed_run(net, private, net) == rid
     output = ""
     for container in (temporal, redis, pg):
         run("docker", "stop", container)
@@ -306,16 +364,17 @@ def exercise():
         start(name)
     wait(lambda: client("forge_app", "forge", "SELECT id FROM forge.probe") == net)
     print("ok C10 passed")
-    wait(lambda: cache("GET", net) == net)
+    wait(lambda: json.loads(cache("--json", "GET", net)) == net + "  ")
     print("ok C11 passed")
     wait(health)
     assert history() == first
     print("ok C12 passed")
-    wait(indexed)
+    assert indexed_run(net, private, net) == rid
     print("ok C13 passed")
     cli("workflow", "terminate", "--workflow-id", net)
     for container in (pg, redis, temporal):
         output += run("docker", "logs", container, combined=True)
+    assert invalid not in output
     assert not any(value in output for value in passwords.values())
     print("ok C14 passed")
 
