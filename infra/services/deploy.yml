@@ -1,0 +1,41 @@
+<% require 'json'; images = JSON.parse(File.read('images.json')); require 'ipaddr'; host = IPAddr.new(ENV.fetch('FORGE_HOST')).to_s %>
+service: forge-control-plane
+image: lsantosc/forge-control-plane
+servers:
+  web:
+    hosts: ['<%= host %>']
+    proxy: false
+ssh:
+  user: <%= ENV.fetch('FORGE_ADMIN', 'forge') %>
+registry:
+  server: ghcr.io
+  username: lsantosc
+  password: [KAMAL_REGISTRY_PASSWORD]
+builder:
+  arch: amd64
+accessories:
+  postgres:
+    host: '<%= host %>'
+    image: <%= images.fetch('postgres') %>
+    options:
+      network-alias: postgres
+      env-file: /srv/forge/secrets/postgres.env
+    volumes:
+      - /srv/forge/postgresql:/var/lib/postgresql/data
+  redis:
+    host: '<%= host %>'
+    image: <%= images.fetch('redis') %>
+    options:
+      network-alias: redis
+    volumes:
+      - /srv/forge/redis:/data
+      - /srv/forge/secrets/users.acl:/run/users.acl:ro
+    cmd: redis-server --aclfile /run/users.acl --appendonly yes --appendfsync everysec
+  temporal:
+    host: '<%= host %>'
+    image: <%= images.fetch('temporal') %>
+    options:
+      network-alias: temporal
+      env-file: /srv/forge/secrets/temporal.env
+    volumes:
+      - /srv/forge/secrets/server:/tls:ro
