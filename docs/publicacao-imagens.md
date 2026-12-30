@@ -62,12 +62,18 @@ catálogo local, imprime `runner` e encerra.
 
 ## Reexecução e go-live
 
-O workflow de `main` usa o GITHUB_TOKEN do repositório. Se um pacote já
-existir, configure acesso do repositório Forge em **Manage Actions access**
-e confirme a visibilidade **Private**. Se o pacote estiver público ou o
-acesso falhar, o operador deve corrigir a configuração no GitHub antes
-de reexecutar. Para manter as tags imutáveis, deixe o workflow como único
-gravador das tags SHA.
+O workflow de `main` usa o GITHUB_TOKEN do repositório. Antes de publicar,
+os três pacotes devem existir com visibilidade **Private** e permitir
+leitura e escrita pelo repositório Forge em **Manage Actions access**.
+Para provisionar um pacote ausente, publique apenas uma imagem vazia
+`FROM scratch` com a tag `bootstrap`, usando uma credencial administrativa
+temporária. Na configuração do pacote, confirme **Private**, adicione
+`lsantosc/forge` com acesso de escrita e confirme que o acesso anônimo está
+bloqueado. A CI verifica a visibilidade dos três pacotes antes do primeiro
+push de uma imagem da aplicação.
+
+Deixe o workflow como único gravador das tags SHA. Reexecute apenas revisões
+que ainda pertençam ao histórico da `main` remota.
 
 Uma falha no meio da publicação deixa os digests já confirmados no GHCR.
 Reexecute a CI inteira para o mesmo commit. O job de imagens baixa, testa

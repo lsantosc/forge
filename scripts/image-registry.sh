@@ -4,6 +4,16 @@ mode=${1:?Informe prepare ou publish}
 revision=${2:?Informe o SHA completo}
 [[ "$mode" == prepare || "$mode" == publish ]] || exit 1
 [[ "$revision" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$revision" ]] || { echo 'SHA de imagem inválido para a operação.' >&2; exit 1; }
+fail() {
+  echo "$*" >&2
+  exit 1
+}
+
+git fetch --no-tags origin refs/heads/main ||
+  fail "Não foi possível verificar a main remota."
+git merge-base --is-ancestor "$revision" FETCH_HEAD ||
+  fail "O SHA $revision não pertence à main remota. Use uma execução válida de main."
+
 : "${GH_TOKEN:?GITHUB_TOKEN obrigatório}"
 source=https://github.com/lsantosc/forge
 registry=ghcr.io/lsantosc
@@ -16,33 +26,22 @@ mkdir -p "$DOCKER_CONFIG" "$anonymous"
 printf '%s\n' '{"auths":{"ghcr.io":{}}}' >"$DOCKER_CONFIG/config.json"
 cp "$DOCKER_CONFIG/config.json" "$anonymous/config.json"
 actor=${GITHUB_ACTOR:-lsantosc}
-printf 'machine ghcr.io login %s password %s\n' "$actor" "$GH_TOKEN" >"$work/netrc"
 manifest="forge-images-$revision.json"
 if [[ "$mode" == publish ]]; then rm -f "$manifest"; fi
 
-fail() {
-  echo "$*" >&2
-  exit 1
-}
+require_private_package() {
+  local name=$1 metadata code
+  metadata=$(gh api "/users/lsantosc/packages/container/forge-$name" 2>/dev/null) ||
+    fail "Pacote forge-$name ausente ou inacessível. Provisione-o como privado e conceda acesso à Actions."
+  jq -e --arg name "forge-$name" '.name == $name and .visibility == "private"' <<<"$metadata" >/dev/null ||
+    fail "Pacote forge-$name não está privado. Corrija a visibilidade antes de publicar."
 
-# Read status separately. An unavailable or unauthorized registry is never a missing tag.
-package_private() {
-  local name=$1 status
-  gh api --include "/users/lsantosc/packages/container/forge-$name" >"$work/package" 2>/dev/null || true
-  read -r _ status _ <"$work/package" || fail "Sem resposta de metadados para forge-$name."
-  case "$status" in
-    200)
-      awk '{ sub(/\r$/, "") } body { print } /^$/ { body = 1 }' "$work/package" |
-        jq -e --arg name "forge-$name" '.name == $name and .visibility == "private"' >/dev/null ||
-        fail "Pacote forge-$name não está privado. Corrija visibilidade e acesso antes de publicar."
-      ;;
-    404)
-      awk '{ sub(/\r$/, "") } body { print } /^$/ { body = 1 }' "$work/package" |
-        jq -e '.message == "Package not found."' >/dev/null ||
-        fail "A ausência do pacote forge-$name não foi confirmada."
-      return 1
-      ;;
-    *) fail "Metadados indisponíveis para forge-$name (HTTP $status). Confira o acesso da Actions." ;;
+  code=$(curl --disable -sS --max-time 30 --output /dev/null --write-out '%{http_code}' \
+    "https://ghcr.io/token?service=ghcr.io&scope=repository:lsantosc/forge-$name:pull") ||
+    fail "Não foi possível verificar o acesso anônimo a forge-$name."
+  case "$code" in
+    401|403) ;;
+    *) fail "GHCR não confirmou a recusa de acesso anônimo a forge-$name (HTTP $code)." ;;
   esac
 }
 
@@ -59,37 +58,9 @@ versions_digest() {
       end'
 }
 
-confirm_missing_package() {
-  local name=$1 code scope
-  scope="repository:lsantosc/forge-$name"
-  # GitHub can hide inaccessible packages behind a 404. Require a registry-level absence signal.
-  code=$(curl -sS --max-time 30 --output /dev/null --write-out '%{http_code}' \
-    "https://ghcr.io/token?service=ghcr.io&scope=$scope:pull") ||
-    fail "Não foi possível verificar o acesso anônimo a forge-$name."
-  [[ "$code" == 403 ]] || fail "Acesso/visibilidade incertos para forge-$name (HTTP $code)."
-
-  curl -fsS --max-time 30 --netrc-file "$work/netrc" \
-    "https://ghcr.io/token?service=ghcr.io&scope=$scope:pull,push" >"$work/token" ||
-    fail "GHCR recusou o acesso autorizado a forge-$name."
-  jq -er '.token | select(type == "string" and test("^[A-Za-z0-9._~+=/-]+$")) |
-    "Authorization: Bearer " + .' "$work/token" >"$work/authorization" ||
-    fail "GHCR não retornou credencial válida para forge-$name."
-  code=$(curl -sS --max-time 30 --header "@$work/authorization" --output "$work/registry" \
-    --write-out '%{http_code}' "https://ghcr.io/v2/lsantosc/forge-$name/tags/list?n=1") ||
-    fail "GHCR não confirmou a ausência de forge-$name."
-  [[ "$code" == 404 ]] && jq -e '.errors | type == "array" and length > 0 and all(.code == "NAME_UNKNOWN")' \
-    "$work/registry" >/dev/null ||
-    fail "GHCR não confirmou a ausência de forge-$name (HTTP $code). Confira o acesso da Actions."
-}
-
 tag_digest() {
-  local name=$1
-  if package_private "$name"; then
-    versions_digest "$name"
-  else
-    confirm_missing_package "$name"
-    printf '\n'
-  fi
+  require_private_package "$1"
+  versions_digest "$1"
 }
 
 image_id() {
@@ -164,10 +135,7 @@ for i in "${!images[@]}"; do
     [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "GHCR não informou digest válido para $tag."
     # Package metadata is served separately from the registry and can lag a successful push.
     for attempt in {1..10}; do
-      remote=
-      if package_private "$name"; then
-        remote=$(versions_digest "$name") || fail "Falha ao verificar $tag após o push."
-      fi
+      remote=$(tag_digest "$name") || fail "Falha ao verificar $tag após o push."
       [[ "$remote" == "$digest" ]] && break
       [[ -z "$remote" ]] || fail "O digest registrado de $tag diverge do push."
       sleep 3

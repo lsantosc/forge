@@ -163,6 +163,9 @@ test("workflow gates", async () => {
 	expect(ci.concurrency["cancel-in-progress"]).toBe(false);
 	const pipeline = (await workflow("images.yml")).jobs.images;
 	const steps = pipeline.steps;
+	expect(steps[0].with?.["fetch-depth"]).toBe(
+		`\${{ inputs.publish && '0' || '1' }}`,
+	);
 	const index = (fragment: string) =>
 		steps.findIndex((step) => step.run?.includes(fragment));
 	const writes = index("image-registry.sh publish");
@@ -285,21 +288,27 @@ async function registry(
 	const summary = join(dir, "summary");
 	const state = join(dir, "state");
 	await Bun.write(state, JSON.stringify(options.existing ?? []));
-	await mock(dir, "git", "console.log(process.env.REVISION);");
+	await mock(
+		dir,
+		"git",
+		`
+    const args = process.argv.slice(2);
+    const revision = process.env.REVISION;
+    if (args.join(" ") === "rev-parse HEAD") console.log(revision);
+    else if (args.join(" ") === "fetch --no-tags origin refs/heads/main") process.exit(0);
+    else if (args.join(" ") === "merge-base --is-ancestor " + revision + " FETCH_HEAD") {
+      process.exit(process.env.MODE === "stale" ? 1 : 0);
+    } else process.exit(2);
+  `,
+	);
 	await mock(
 		dir,
 		"curl",
 		`
-    const args = process.argv.slice(2);
-    const url = args.at(-1);
-    if (args.includes("--netrc-file")) console.log('{"token":"fixture-bearer"}');
-    else if (url.includes("/tags/list")) {
-      const inaccessible = process.env.MODE === "hidden" && url.includes("forge-web");
-      await Bun.write(args[args.indexOf("--output")+1], JSON.stringify({
-        errors:[{code:inaccessible ? "DENIED" : "NAME_UNKNOWN"}],
-      }));
-      console.log(inaccessible ? "403" : "404");
-    } else console.log("403");
+    const url = process.argv.at(-1);
+    const mode = process.env.MODE;
+    if (url.includes("forge-runner") && mode === "preflight-anonymous") console.log("200");
+    else console.log(url.includes("forge-control-plane") ? "401" : "403");
   `,
 	);
 	mkdirSync(join(dir, "scripts"));
@@ -326,17 +335,17 @@ async function registry(
     const existing = state.includes(name);
     const mode = process.env.MODE;
     if (executable === "gh") {
+      appendFileSync("metadata", name + "\\n");
       if (args.includes("--slurp")) {
-        console.log(JSON.stringify([[{name:digest,metadata:{container:{tags:[revision]}}}]]));
-      } else if (name === "web" && mode === "forbidden") {
-        console.log("HTTP/2.0 403 Forbidden");
+        console.log(JSON.stringify([existing ? [{name:digest,metadata:{container:{tags:[revision]}}}] : []]));
+      } else if (
+        (name === "web" && mode === "forbidden") ||
+        (name === "runner" && mode === "missing")
+      ) {
         process.exit(1);
-      } else if (existing || (name === "web" && mode === "public")) {
-        console.log("HTTP/2.0 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" +
-          JSON.stringify({name:"forge-" + name,visibility:mode === "public" && name === "web" ? "public" : "private"}));
       } else {
-        console.log("HTTP/2.0 404 Not Found\\r\\n\\r\\n" + JSON.stringify({message:"Package not found."}));
-        process.exit(1);
+        console.log(JSON.stringify({name:"forge-" + name,visibility:
+          mode === "public" && name === "web" ? "public" : "private"}));
       }
     } else {
       const [action, arg] = args;
@@ -405,6 +414,7 @@ async function registry(
 		anonymousPulls: await readFixture("anonymous-pulls"),
 		tags: await readFixture("tags"),
 		builds: await readFixture("builds"),
+		metadata: await readFixture("metadata"),
 		summary: await readFixture("summary"),
 	};
 }
@@ -438,7 +448,8 @@ test("rejects unsafe registry state", async () => {
 	for (const mode of [
 		"public",
 		"forbidden",
-		"hidden",
+		"preflight-anonymous",
+		"missing",
 		"different",
 		"pinned-id",
 		"wrong-digest",
@@ -454,6 +465,14 @@ test("rejects unsafe registry state", async () => {
 		expect(result.status, result.output).toBe(1);
 		expect(result.pushes, result.output).toEqual([]);
 		expect(result.manifest).toBe("");
+		if (mode === "missing")
+			expect(result.output).toContain(
+				"Pacote forge-runner ausente ou inacessível",
+			);
+		if (mode === "preflight-anonymous")
+			expect(result.output).toContain(
+				"acesso anônimo a forge-runner (HTTP 200)",
+			);
 	}
 	for (const mode of ["anonymous-success", "anonymous-timeout"]) {
 		const result = await registry({ mode, existing: names });
@@ -463,6 +482,17 @@ test("rejects unsafe registry state", async () => {
 		expect(result.anonymousPulls).toContain(`${path("web")}@${digest(1)}`);
 	}
 }, 30_000);
+
+test("rejects commits removed from main before registry access", async () => {
+	for (const phase of ["prepare", "publish"] as const) {
+		const result = await registry({ mode: "stale", phase });
+		expect(result.status, result.output).toBe(1);
+		expect(result.output).toContain("não pertence à main remota");
+		expect(result.metadata).toBe("");
+		expect(result.builds).toBe("");
+		expect(result.pushes).toEqual([]);
+	}
+});
 
 test("resumes without overwrites", async () => {
 	const existing = ["control-plane", "runner"];
