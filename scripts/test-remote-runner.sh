@@ -26,12 +26,12 @@ export FORGE_TEST_IMAGE=$(docker image inspect --format '{{.Id}}' "$image")
 echo "$FORGE_TEST_IMAGE"
 for arg in serve unknown; do
   status=0
-  docker run --rm --network none "$image" bun apps/runner/dist/index.js "$arg" >"$output" 2>&1 || status=$?
+  docker run --platform linux/amd64 --rm --network none "$image" bun apps/runner/dist/index.js "$arg" >"$output" 2>&1 || status=$?
   test "$status" = 1
-  test "$(cat "$output")" = RUNNER_CONFIG_INVALID
+  test "$(cat "$output")" = RUNNER_CONFIG_INVALID || { echo "unexpected output for $arg"; cat "$output"; exit 1; }
 done
 status=0
-docker run --rm --network none -v /dev/null:/app/apps/runner/dist/tlc/tlc-plan/SKILL.md:ro "$image" bun apps/runner/dist/index.js serve >"$output" 2>&1 || status=$?
+docker run --platform linux/amd64 --rm --network none -v /dev/null:/app/apps/runner/dist/tlc/tlc-plan/SKILL.md:ro "$image" bun apps/runner/dist/index.js serve >"$output" 2>&1 || status=$?
 test "$status" = 1
 grep -q INVALID_CONTEXT "$output"
 if ! bun test apps/runner/remote.test.ts apps/runner/testing/docker.integration.test.ts --timeout 60000 >"$output" 2>&1; then
