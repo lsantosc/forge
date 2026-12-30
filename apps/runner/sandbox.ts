@@ -22,6 +22,7 @@ interface Options {
   origins: readonly string[];
   allowWorktree?: boolean;
   gitPath?: string;
+  signal?: AbortSignal;
 }
 
 function fail(code: string): never {
@@ -71,9 +72,10 @@ interface Reservation {
 }
 
 // Only plumbing output requested by the provider is captured. Never forward diagnostics.
-async function run(cwd: string, home: string, argv: readonly string[], capture = false) {
+async function run(cwd: string, home: string, argv: readonly string[], capture = false, signal?: AbortSignal) {
   const child = spawn(argv[0], argv.slice(1), {
     cwd,
+    signal,
     env: {
       PATH: "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
       HOME: home,
@@ -132,6 +134,7 @@ export class LocalSandboxProvider implements SandboxProvider {
           ...args,
         ],
         capture,
+        this.options.signal,
       );
       if (result.exitCode === 0) return result.output;
     } catch {

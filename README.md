@@ -668,3 +668,14 @@ Execute `bun run test:db` com TEST_DATABASE_URL apontando para PostgreSQL 17 com
 ## Provisionamento do host (LSAC-23)
 
 O bootstrap via console, acesso administrativo pela tailnet e provisionamento Ansible estão em [infra/ansible/README.md](infra/ansible/README.md). Use uma VPS descartável para as provas de isolamento e convergência antes de aplicar em produção.
+
+### Runner remoto (LSAC-34)
+
+A entrada sem argumentos continua como sonda offline. O comando
+`bun apps/runner/dist/index.js serve` verifica a contenção, registra a identidade
+por HTTPS e envia heartbeats. O provider Docker implementa o contrato de sandbox
+para o chamador confiável. O despacho de jobs ainda depende da orquestração.
+
+Consulte [operação e credenciais](docs/infraestrutura-runner.md). Para reproduzir
+as provas com Docker Linux, cgroup v2, imagens amd64 e dependências instaladas,
+execute `bash scripts/test-remote-runner.sh` na raiz depois de `bun run build`.
