@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  customType,
   jsonb,
   boolean,
   index,
@@ -348,3 +349,11 @@ export const idempotencyKeys = forge.table(
     index("idempotency_expiry").on(t.expires_at),
   ],
 );
+
+export const runners = forge.table("runners", {
+  ...entity(),
+  token_sha256: customType<{ data: Buffer }>({ dataType: () => "bytea" })().notNull().unique(),
+  session_id: uuid(),
+  last_seen_at: timestamp({ withTimezone: true }),
+  revoked_at: timestamp({ withTimezone: true }),
+});

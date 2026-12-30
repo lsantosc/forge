@@ -23,6 +23,7 @@ try {
         "../../apps/api/catalog.integration.test.ts",
         "../../apps/api/linear.integration.test.ts",
         "../../apps/api/github.integration.test.ts",
+        "../../apps/api/runners.integration.test.ts",
       ]) {
         const capture =
           suite.includes("artifacts") && suite.includes("integration.test.ts");
