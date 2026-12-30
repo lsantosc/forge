@@ -51,6 +51,19 @@ async function register() {
 	};
 }
 const pulse = (sessionId: string) => post("heartbeat", { runnerId, sessionId });
+const row = async () =>
+	(
+		await db`select session_id,last_seen_at::text as seen from forge.runners where id=${runnerId}`
+	)[0];
+const clock = async () =>
+	(await db`select clock_timestamp()::text as now`)[0].now;
+async function checkTime(before: string, session: string) {
+	const record = await row();
+	expect(record.session_id).toBe(session);
+	const [result] =
+		await db`select ${record.seen}::timestamptz between ${before}::timestamptz and clock_timestamp() as valid`;
+	expect(result.valid).toBe(true);
+}
 const presence = async () =>
 	(await db`select online from forge.runner_presence where id=${runnerId}`)[0]
 		.online;
@@ -59,16 +72,22 @@ test("C8 - heartbeat requires current registration", async () => {
 	const a = await register();
 	await db`update forge.runners set last_seen_at=now()-interval '45 seconds' where id=${runnerId}`;
 	expect(await presence()).toBe(false);
+	const before = await clock();
 	expect((await pulse(a.sessionId)).status).toBe(204);
+	await checkTime(before, a.sessionId);
 	expect(await presence()).toBe(true);
 });
 test("C4 - replacement fences old session", async () => {
+	const before = await clock();
 	const a = await register(),
 		b = await register();
 	expect(a.sessionId).not.toBe(b.sessionId);
+	await checkTime(before, b.sessionId);
+	const snapshot = await row();
 	const r = await pulse(a.sessionId);
 	expect(r.status).toBe(409);
 	expect(await r.json()).toMatchObject({ code: "STALE_SESSION" });
+	expect(await row()).toEqual(snapshot);
 	expect((await pulse(b.sessionId)).status).toBe(204);
 });
 test("C10 - organization from database", async () => {
@@ -79,30 +98,54 @@ test("C10 - organization from database", async () => {
 	).toBe(400);
 });
 test("C6 - strict requests", async () => {
-	for (const path of ["register", "heartbeat"])
-		for (const data of [{ runnerId: "bad" }, { runnerId, timestamp: 1 }]) {
+	const { sessionId } = await register();
+	const snapshot = await row();
+	for (const path of ["register", "heartbeat"]) {
+		const valid = path === "register" ? { runnerId } : { runnerId, sessionId };
+		for (const data of [
+			{ ...valid, runnerId: "bad" },
+			{ ...valid, timestamp: 1 },
+			...(path === "heartbeat"
+				? [{ runnerId }, { runnerId, sessionId: "bad" }]
+				: []),
+		]) {
 			const r = await post(path, data);
 			expect(r.status).toBe(400);
 			expect(await r.json()).toMatchObject({ code: "INVALID_REQUEST" });
+			expect(await row()).toEqual(snapshot);
 		}
+	}
 });
 test("C5 - bearer and revocation", async () => {
 	const { sessionId } = await register();
-	for (const key of ["", randomBytes(32).toString("base64url"), token]) {
+	const other = randomBytes(32).toString("base64url");
+	const otherHash = createHash("sha256").update(other).digest("hex");
+	await db`insert into forge.runners(organization_id,token_sha256) values(${organizationId},decode(${otherHash},'hex'))`;
+	for (const key of ["", other, randomBytes(32).toString("base64url"), token]) {
 		if (key === token)
 			await db`update forge.runners set revoked_at=now() where id=${runnerId}`;
+		const snapshot = await row();
 		for (const path of ["register", "heartbeat"]) {
 			const r = await post(
 				path,
 				path === "register" ? { runnerId } : { runnerId, sessionId },
 				key,
 			);
+			expect(await row()).toEqual(snapshot);
 			expect(r.status).toBe(401);
 			expect(await r.json()).toMatchObject({ code: "INVALID_RUNNER" });
 		}
 	}
 	expect(await presence()).toBe(false);
-	await db`update forge.runners set revoked_at=null,token_sha256=sha256(gen_random_uuid()::text::bytea) where id=${runnerId}`;
+	const replacement = randomBytes(32).toString("base64url");
+	const replacementHash = createHash("sha256")
+		.update(replacement)
+		.digest("hex");
+	await db`update forge.runners set revoked_at=null,token_sha256=decode(${replacementHash},'hex') where id=${runnerId}`;
+	expect(
+		(await post("heartbeat", { runnerId, sessionId }, replacement)).status,
+	).toBe(409);
+	expect((await post("register", { runnerId }, replacement)).status).toBe(200);
 	expect((await post("register")).status).toBe(401);
 });
 test("C7 - storage unavailable", async () => {

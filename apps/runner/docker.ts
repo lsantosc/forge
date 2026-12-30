@@ -125,6 +125,7 @@ export class DockerSandboxProvider implements SandboxProvider {
 	private readonly attempts = new WeakMap<SandboxHandle, Attempt>();
 	constructor(private readonly options: Options) {}
 	async provision(input: SandboxRequest) {
+		input = { ...input };
 		const o = this.options;
 		if (o.presence.admit() !== input.organizationId)
 			throw Error("ORGANIZATION_MISMATCH");
@@ -161,6 +162,8 @@ export class DockerSandboxProvider implements SandboxProvider {
 				const launch = await docker([
 					"run",
 					"-d",
+					"--label",
+					"forge.attempt=" + input.attemptId,
 					"--name",
 					name,
 					...limits,
@@ -217,7 +220,10 @@ export class DockerSandboxProvider implements SandboxProvider {
 			if (a.controller.signal.aborted) throw Error("sandbox_timeout");
 			return value;
 		} catch (error) {
-			if (a.controller.signal.aborted) throw Error("sandbox_timeout");
+			if (a.controller.signal.aborted) {
+				await this.remove(a);
+				throw Error("sandbox_timeout");
+			}
 			throw error;
 		} finally {
 			a.busy = false;

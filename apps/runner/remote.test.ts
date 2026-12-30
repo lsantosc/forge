@@ -15,12 +15,13 @@ const session = {
 	organizationId: crypto.randomUUID(),
 	sessionId: crypto.randomUUID(),
 };
-function setup() {
+function setup(latency = 0) {
 	let now = 0;
 	const calls: Request[] = [];
 	let status = 204;
 	const request = async (url: string, init: RequestInit) => {
 		calls.push(new Request(url, init));
+		now += latency;
 		return calls.length === 1
 			? Response.json(session)
 			: new Response(null, { status });
@@ -108,3 +109,128 @@ test("C25 - offline threshold and recovery", async () => {
 	await tick(60000);
 	expect(client.admit()).toBe(session.organizationId);
 });
+
+test("C25 - measure from delayed confirmation", async () => {
+	const { client, tick, calls } = setup(4900);
+	await tick(0);
+	await tick(19899);
+	expect(calls.length).toBe(1);
+	await tick(19900, 503);
+	expect(calls.length).toBe(2);
+	await tick(44999, 503);
+	expect(client.admit()).toBe(session.organizationId);
+	await tick(49899);
+	expect(client.admit()).toBe(session.organizationId);
+	await tick(49900);
+	expect(() => client.admit()).toThrow("RUNNER_OFFLINE");
+});
+
+if (process.env.FORGE_TEST_IMAGE) {
+	test("C3 - serve verifies TLS, authenticates, and exits on SIGTERM", async () => {
+		const dir = mkdtempSync(tmpdir() + "/forge-tls-");
+		const key = dir + "/key.pem",
+			cert = dir + "/cert.pem",
+			file = dir + "/token";
+		const url = "https://127.0.0.1:";
+		writeFileSync(file, settings.token, { mode: 0o600 });
+		try {
+			const result = Bun.spawnSync([
+				"openssl",
+				"req",
+				"-x509",
+				"-newkey",
+				"rsa:2048",
+				"-nodes",
+				"-days",
+				"1",
+				"-subj",
+				"/CN=127.0.0.1",
+				"-addext",
+				"subjectAltName=IP:127.0.0.1",
+				"-keyout",
+				key,
+				"-out",
+				cert,
+			]);
+			expect(result.exitCode).toBe(0);
+			const requests: Request[] = [];
+			let action = "";
+			const server = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				tls: { cert: Bun.file(cert), key: Bun.file(key) },
+				fetch(req) {
+					requests.push(new Request(req.url, { headers: req.headers }));
+					if (action === "redirect")
+						return Response.redirect(new URL("/target", req.url).href, 307);
+					if (action === "denied") return new Response(null, { status: 401 });
+					return Response.json(session);
+				},
+			});
+			try {
+				for (const mode of [
+					"untrusted",
+					"hostname",
+					"redirect",
+					"ok",
+					"denied",
+				]) {
+					const trusted = mode === "ok";
+					requests.length = 0;
+					action = mode;
+					const child = Bun.spawn(
+						[process.execPath, "apps/runner/dist/index.js", "serve"],
+						{
+							env: {
+								...process.env,
+								FORGE_API_URL:
+									(mode === "hostname" ? "https://localhost:" : url) +
+									server.port,
+								FORGE_RUNNER_ID: settings.id,
+								FORGE_RUNNER_TOKEN_FILE: file,
+								FORGE_SANDBOX_IMAGE: process.env.FORGE_TEST_IMAGE,
+								NODE_EXTRA_CA_CERTS: mode !== "untrusted" ? cert : undefined,
+							},
+							stdout: "pipe",
+							stderr: "pipe",
+						},
+					);
+					const timer = setTimeout(() => child.kill("SIGKILL"), 25000);
+					try {
+						const result = await (trusted ? child.stdout : child.stderr)
+							.getReader()
+							.read();
+						const message = new TextDecoder().decode(result.value).trim();
+						expect(message).toBe(
+							trusted
+								? "RUNNER_REGISTERED"
+								: mode === "denied"
+									? "INVALID_RUNNER"
+									: "RUNNER_DISCONNECTED",
+						);
+						expect(requests.length).toBe(
+							["untrusted", "hostname"].includes(mode) ? 0 : 1,
+						);
+						if (trusted) {
+							expect(new URL(requests[0].url).pathname).toBe(
+								"/api/v1/runners/register",
+							);
+							expect(requests[0].headers.get("authorization")).toBe(
+								"Bearer " + settings.token,
+							);
+						}
+					} finally {
+						if (mode !== "denied") child.kill("SIGTERM");
+						const status = await child.exited;
+						clearTimeout(timer);
+						expect(status).toBe(mode === "denied" ? 1 : 0);
+					}
+				}
+			} finally {
+				server.stop(true);
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 140000);
+}

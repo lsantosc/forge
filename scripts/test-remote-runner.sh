@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export FORCE_COLOR=0
+exec 2>&1
 export POSTGRES_PASSWORD=$(openssl rand -hex 32)
 pg=$(docker run -d --rm -p 127.0.0.1::5432 -e POSTGRES_PASSWORD postgres:17-alpine)
 trap 'docker rm -f "$pg" >/dev/null' EXIT
@@ -23,8 +24,16 @@ bash scripts/test-runner-image.sh "$image"
 echo '(pass) C1 - offline image and tampered catalog'
 export FORGE_TEST_IMAGE=$(docker image inspect --format '{{.Id}}' "$image")
 echo "$FORGE_TEST_IMAGE"
-if docker run --rm --network none "$image" bun apps/runner/dist/index.js serve >"$output" 2>&1; then exit 1; fi
-grep -qx RUNNER_CONFIG_INVALID "$output"
+for arg in serve unknown; do
+  status=0
+  docker run --rm --network none "$image" bun apps/runner/dist/index.js "$arg" >"$output" 2>&1 || status=$?
+  test "$status" = 1
+  test "$(cat "$output")" = RUNNER_CONFIG_INVALID
+done
+status=0
+docker run --rm --network none -v /dev/null:/app/apps/runner/dist/tlc/tlc-plan/SKILL.md:ro "$image" bun apps/runner/dist/index.js serve >"$output" 2>&1 || status=$?
+test "$status" = 1
+grep -q INVALID_CONTEXT "$output"
 if ! bun test apps/runner/remote.test.ts apps/runner/testing/docker.integration.test.ts --timeout 60000 >"$output" 2>&1; then
   grep -v FORGE_SENTINEL_34 "$output"
   exit 1

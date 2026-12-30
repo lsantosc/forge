@@ -121,3 +121,9 @@ local da imagem e resultados sem credenciais. Para rollback suspenda admissão,
 aguarde o término das tentativas, revogue o token, pare o serviço e restaure
 os digests anteriores do runner e da API. Preserve a migração aditiva e os
 manifestos. Não apague identidades.
+
+A prova requer OpenSSL com `-addext` e espaço para um tmpfs de 4 GiB.
+Ela verifica os limites de produção no cgroup, esgota o tmpfs e reduz
+apenas a sandbox de teste para 0,25 CPU, 32 PIDs e 192 MiB antes de
+provocar throttling, recusa de processos e OOM. A execução de controle
+deve continuar respondendo. O teste de prazo usa 25 s incluindo o clone.

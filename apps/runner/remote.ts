@@ -111,7 +111,8 @@ export class Presence {
 				};
 				console.log("RUNNER_REGISTERED");
 			} else if (!this.session || res.status !== 204) throw Error();
-			this.seen = start;
+			this.seen = this.now();
+			if (path === "register") this.next = this.seen + 15000;
 		} catch {
 			console.error("RUNNER_DISCONNECTED");
 		}
