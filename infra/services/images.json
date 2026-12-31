@@ -1,0 +1,6 @@
+{
+  "postgres": "postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57",
+  "redis": "redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+  "temporal": "temporalio/server:1.29.1@sha256:c1e3326b2ce1472fdc07bae53812ed97624a03f41f72b7da0e6792dd9464ceb0",
+  "tools": "temporalio/admin-tools:1.29.1-tctl-1.18.4-cli-1.5.0@sha256:a3a52e6ca122fe47cc69dc1039ab82ac59fbf6d8b84003eb2557b5b1340e82e0"
+}
