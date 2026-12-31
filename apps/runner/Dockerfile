@@ -18,6 +18,7 @@ RUN bun install --frozen-lockfile && bun run nx run @forge/runner:build \
     && bun build apps/runner/index.ts --target=bun --outfile=apps/runner/dist/index.js
 
 FROM base
+COPY --from=docker:28.5.2-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=build /app/skills/ skills/
 COPY --from=build /app/apps/runner/dist/tlc/ apps/runner/dist/tlc/
 COPY --from=build /app/apps/runner/dist/index.js apps/runner/dist/

@@ -1,3 +1,4 @@
+import { mountRunners } from "./runners.js";
 import "reflect-metadata";
 import { mountGithub } from "./github-http.js";
 import type { LinearFetch } from "./linear.js";
@@ -44,6 +45,7 @@ export async function createApi(
     return handler(req, res);
   });
   const authorize = authorization(auth, db, config.BETTER_AUTH_URL);
+  mountRunners(app, sql);
   mountCatalog(app, authorize, env, linearFetch);
   mountGithub(app, authorize, db, env);
   mountArtifacts(app, authorize, new ArtifactService(db, artifactObjects));
